@@ -96,6 +96,9 @@ function ToolResultPage() {
               </li>
             ))}
           </ol>
+          {tool === "tshark" && !failed && (mine as { artifact_paths: string[] }).artifact_paths.some((p) => fileName(p) === "timeline.json") && (
+            <p><Link to={`/jobs/${encodeURIComponent(jobId)}/timeline`}>See the capture next to this run's logs</Link></p>
+          )}
           {failed && (
             <p className="muted">
               Fix the cause above, then run {name} again from <Link to="/run">Run diagnostics</Link>.

@@ -1,0 +1,41 @@
+/* Capture and logs timeline page. Shared alerts, buttons and tables come from ui.css and jobResults.css. */
+.timeline-page { max-width: 1100px; }
+.timeline-note { display: block; margin-top: 4px; }
+.timeline-clocks th { text-align: left; font-weight: 600; padding-right: 16px; }
+.timeline-offset { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.timeline-offset input { width: 9em; padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 6px; font: inherit; }
+.timeline-step { display: inline-flex; gap: 2px; }
+.timeline-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.timeline-toolbar h2 { margin: 0 auto 0 0; }
+.timeline-toolbar select { font: inherit; padding: 4px 6px; }
+
+.timeline-chart { width: 100%; height: auto; display: block; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; touch-action: none; user-select: none; cursor: crosshair; }
+.timeline-chart .tl-grid { stroke: var(--line); stroke-width: 1; }
+.timeline-chart .tl-tick { font-size: 11px; fill: var(--muted); }
+.timeline-chart .tl-lane { font-size: 12px; font-weight: 600; fill: var(--text); pointer-events: none; }
+.timeline-chart .tl-band { fill: none; stroke: var(--line); }
+.timeline-chart .tl-rate { fill: var(--primary-tint); }
+.timeline-chart .tl-dds { fill: var(--info); opacity: 0.55; }
+.timeline-chart .tl-drag { fill: var(--primary); opacity: 0.12; }
+.timeline-chart .tl-mark { cursor: pointer; }
+.timeline-chart .tl-mark rect { fill: var(--muted); }
+.timeline-chart .tl-mark.capture rect { fill: var(--primary); }
+.timeline-chart .tl-mark.info rect { fill: var(--muted); }
+.timeline-chart .tl-mark.warn rect { fill: var(--warn); }
+.timeline-chart .tl-mark.error rect { fill: var(--error); }
+.timeline-chart .tl-mark.selected rect, .timeline-chart .tl-mark:focus-visible rect { stroke: var(--text); stroke-width: 2; }
+.timeline-chart .tl-mark:focus { outline: none; }
+
+.timeline-legend { list-style: none; padding: 0; margin: 6px 0 0; display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 14px; }
+.timeline-legend .sw { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.timeline-legend .sw.rate { background: var(--primary-tint); border: 1px solid var(--line-strong); }
+.timeline-legend .sw.dds { background: var(--info); opacity: 0.55; }
+.timeline-legend .sw.error { background: var(--error); }
+.timeline-legend .sw.warn { background: var(--warn); }
+.timeline-legend .sw.info { background: var(--muted); }
+
+.timeline-rows td:first-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.timeline-rows tr.tl-row { cursor: pointer; }
+.timeline-rows tr.tl-row.error td:nth-child(2) { color: var(--error-text); font-weight: 600; }
+.timeline-rows tr.tl-row.warn td:nth-child(2) { font-weight: 600; }
+.timeline-rows tr.tl-row.selected td { background: var(--primary-tint); }

@@ -93,6 +93,7 @@ const ACTION_LABELS: Record<string, string> = {
   source_preview: "Import previewed",
   logs_sequences_view: "Command sequences viewed",
   summary_view: "Run summary viewed",
+  timeline_view: "Capture and logs timeline viewed",
   session_lock: "Session locked",
   background_task_start: "Background task started",
   background_task_done: "Background task finished",
