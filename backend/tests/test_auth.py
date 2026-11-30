@@ -113,6 +113,21 @@ def test_authenticated_plugins_route_is_allowed(client: TestClient, demo_credent
     assert "plugins" in response.json()
 
 
+def test_plugins_route_notes_tools_switched_off(client: TestClient, demo_credentials, monkeypatch):
+    monkeypatch.setattr(settings, "rti_enabled", False)
+    monkeypatch.setattr(settings, "tshark_live_capture_enabled", True)
+    token = login(client, demo_credentials)
+    plugins = client.get("/api/plugins", headers={"Authorization": f"Bearer {token}"}).json()["plugins"]
+    notes = {p["name"]: p["note"] for p in plugins}
+    enabled = {p["name"]: p["enabled"] for p in plugins}
+
+    assert notes["rti"] == "Turned off on this server."
+    assert notes["tshark"] is None
+    assert notes["netshoot"] is None
+    assert enabled["rti"] is False
+    assert enabled["netshoot"] is True
+
+
 def test_health_is_public(client: TestClient):
     response = client.get("/health")
 
