@@ -7,6 +7,7 @@ import { LEVELS, bucketLabel, percent, segmentHeights } from "./metrics";
 
 interface Props {
   metrics: Metrics | null;
+  error?: string | null;      // why the counts could not be loaded
   groupBy: MetricsGroup;
   onGroupBy: (g: MetricsGroup) => void;
   masked: boolean;
@@ -18,8 +19,9 @@ const GROUP_LABEL: Record<MetricsGroup, string> = {
 };
 const LEVEL_LABEL: Record<string, string> = { ERROR: "Errors", WARN: "Warnings", INFO: "Info", DEBUG: "Debug" };
 
-export default function MetricsPanel({ metrics, groupBy, onGroupBy, masked }: Props) {
+export default function MetricsPanel({ metrics, error, groupBy, onGroupBy, masked }: Props) {
   const [open, setOpen] = useState(false);
+  if (error) return <div className="strip strip-row text-error" role="alert"><span className="strip-title">Metrics</span> Counts couldn't be loaded. {error}</div>;
   if (!metrics) return <div className="strip strip-row muted" role="status"><span className="strip-title">Metrics</span> Loading…</div>;
   if (metrics.total === 0) return null;
 

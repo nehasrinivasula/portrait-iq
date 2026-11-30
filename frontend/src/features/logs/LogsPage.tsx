@@ -80,12 +80,18 @@ export default function LogsPage() {
 
   // Counts per level, over time and by service; follow every filter, like the insights.
   const [metrics, setMetrics] = useState<Metrics | null>(null);
+  const [metricsError, setMetricsError] = useState<string | null>(null);
   const [groupBy, setGroupBy] = useState<MetricsGroup>("process");
   useEffect(() => {
     const ac = new AbortController();
+    setMetricsError(null);
     getMetrics(applied, groupBy, privacy.mask, ac.signal)
       .then((m) => { if (!ac.signal.aborted) setMetrics(m); })
-      .catch(() => { if (!ac.signal.aborted) setMetrics(null); });
+      .catch((e) => {
+        if (ac.signal.aborted) return;
+        setMetrics(null);
+        setMetricsError(e instanceof Error ? e.message : "Try again.");
+      });
     return () => ac.abort();
   }, [applied, groupBy, reloadKey, privacy.mask]);
 
@@ -135,7 +141,7 @@ export default function LogsPage() {
       </div>
 
       <InsightsPanel facets={insights} filter={filter} onFilter={setFilter} masked={privacy.mask} />
-      <MetricsPanel metrics={metrics} groupBy={groupBy} onGroupBy={setGroupBy} masked={privacy.mask} />
+      <MetricsPanel metrics={metrics} error={metricsError} groupBy={groupBy} onGroupBy={setGroupBy} masked={privacy.mask} />
 
       <PrivacyPanel jobId={jobId} options={privacy} onOptions={setPrivacy} reloadKey={reloadKey}
         onScanned={() => setReloadKey((k) => k + 1)} />

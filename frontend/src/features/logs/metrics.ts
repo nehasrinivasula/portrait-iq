@@ -14,10 +14,12 @@ export function segmentHeights(counts: Record<string, number>, busiest: number):
   return out;
 }
 
-/** Axis label for a bucket start, in the viewer's time zone. */
+/** Axis label for a bucket start (the API sends UTC ISO times with a Z). Day buckets are UTC days, so
+ *  they are labelled in UTC; hour and minute buckets are shown in the viewer's time zone. */
 export function bucketLabel(start: string, bucket: "minute" | "hour" | "day"): string {
-  const d = new Date(`${start}Z`);
+  const d = new Date(start);
+  if (Number.isNaN(d.getTime())) return start;
   return bucket === "day"
-    ? d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
+    ? d.toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" })
     : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: bucket === "minute" ? "2-digit" : undefined });
 }
