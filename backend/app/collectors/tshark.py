@@ -21,8 +21,9 @@ import mode. A short packet can still carry a few bytes of payload, so this
 lowers the PHI/PII risk without removing it (S-3).
 
 Either way the capture ends up in the job folder and tshark -r summarizes it
-(protocol hierarchy, IP conversations), so tshark and editcap must be
-installed where the backend runs.
+(protocol hierarchy, IP conversations) and lists its header-only events for
+the capture + log timeline (capture_timeline.py, timeline.json), so tshark
+and editcap must be installed where the backend runs.
 
 What a live capture can see: traffic to and from the node it runs on, plus
 broadcast and multicast. The lab switch is unmanaged and mirrors nothing,
@@ -34,7 +35,7 @@ import subprocess
 from pathlib import Path
 
 from app import uploads
-from app.collectors import k8s
+from app.collectors import capture_timeline, k8s
 from app.collectors.base import Collector, CollectorResult, PluginConfigError, PluginError
 from app.collectors.rti import rtps_port_range
 from app.config import settings
@@ -229,10 +230,21 @@ class TsharkCollector(Collector):
         packets = int(match.group(1)) if match else 0
         if packets == 0:
             warnings.append("The capture has no packets: check the interface and capture filter.")
+        artifacts = [str(capture), str(summary_file)]
+        # Header fields only, for the capture + log timeline. Not being able to build it is a
+        # warning: the capture and summary are still good.
+        timeline_file = out_dir / "timeline.json"
+        try:
+            capture_timeline.write(capture, timeline_file, _wireshark_tool, ANALYZE_TIMEOUT_S)
+            artifacts.append(str(timeline_file))
+        except PluginError as e:
+            warnings.append(f"The capture timeline could not be built: {e.safe_reason or e}")
+        except OSError:
+            warnings.append("The capture timeline could not be saved.")
         how = "imported" if self.mode == "import" else f"captured over {self.duration_s}s"
         return CollectorResult(
             tool=self.name,
-            artifact_paths=[str(capture), str(summary_file)],
+            artifact_paths=artifacts,
             summary=f"{packets} packets {how}, {'headers only' if self.headers_only else 'full payload'}",
             warnings=warnings,
         )

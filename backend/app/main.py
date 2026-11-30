@@ -21,6 +21,7 @@ from app.secrets_loader import install_log_redaction
 from app.sources.routes import router as sources_router
 from app.storage.routes import router as logs_router
 from app.tasks.routes import router as tasks_router
+from app.timeline.routes import router as timeline_router
 from app.tasks.service import recover_interrupted_tasks
 
 # Before anything logs, so every record (including startup) is masked. SCRUM-72.
@@ -34,6 +35,7 @@ app.include_router(logs_router, prefix="/api/logs")
 app.include_router(tasks_router, prefix="/api/tasks", tags=["tasks"])
 app.include_router(audit_router, prefix="/api/audit", tags=["audit"])
 app.include_router(cleanup_router, prefix="/api/cleanup", tags=["cleanup"])
+app.include_router(timeline_router, prefix="/api", tags=["timeline"])
 
 
 @app.exception_handler(AuthError)

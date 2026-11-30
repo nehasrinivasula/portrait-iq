@@ -25,6 +25,33 @@ A live capture (`"mode": "run"`) needs exactly one of these in its options:
 
 Example: `{ "tools": ["tshark"], "plugin_options": { "tshark": { "mode": "run", "filter_preset": "rti_all", "duration_s": 60 } } }`
 
+## Capture and logs timeline
+
+Every tshark run (capture or import) also saves `timeline.json` next to the capture: events read from packet
+**header fields only** (`tshark -T fields`: time, addresses, ports, the TCP reset flag, and a second pass for
+`tcp.analysis.retransmission`). No payload is read or stored.
+
+| Event | Meaning |
+|---|---|
+| `first_packet`, `last_packet` | The capture's span, on the capture host's clock |
+| `retransmits` | TCP retransmissions in one conversation, grouped into bursts (2 s apart or less) |
+| `reset` | TCP resets, grouped the same way |
+| `dds_start`, `dds_stop` | RTPS traffic from one host on domain 7, 12 or 13 starts or stops (recognised by port) |
+| `dds_gap` | That traffic goes quiet for 5 s or more, then resumes |
+
+It also holds packet-rate buckets (at most 1,800) and keeps at most 2,000 events. If it can't be built, the tshark
+result carries a warning and the capture is still kept.
+
+| What it does | Method and path | Query | Returns |
+|---|---|---|---|
+| A run's capture next to its logs | `GET /api/jobs/{id}/timeline` | `offset_s` (shift capture times, within ±86400), `margin_s` (default 60), `device`, `severity`, `min_severity`, `mask` (default true) | `{ capture: { events, buckets, first_packet, last_packet, *_raw }, logs: { items, total, first, last }, window, skew }` |
+
+Logs are the same run's, in the capture's window plus the margin (at most 1,000, masked like the Logs page).
+`skew` compares the two clocks: whether the ranges overlap, the gap, and `suggested_offset_s` when a whole-hour
+shift (1 to 14 h) would make them overlap, which usually means a timezone mistake. The offset only changes the
+response. 404 with a reason when the run has no capture, the capture failed, or it predates the timeline.
+The page is `/jobs/{id}/timeline`, linked from the tshark result.
+
 ## Device discovery (D-3)
 
 | What it does | Method and path | Body | Returns |
