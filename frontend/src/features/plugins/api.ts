@@ -6,6 +6,8 @@ export interface Plugin {
   name: string;
   display_name: string;
   description: string;
+  note: string | null;   // set when the server has this tool (or part of it) switched off
+  enabled: boolean;      // false: the server refuses to run it at all
 }
 
 export interface PluginList {

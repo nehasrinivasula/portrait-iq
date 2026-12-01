@@ -5,10 +5,10 @@ import { parseServerTime } from "../plugins/progress";
 
 const when = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
-const what = (p: Package) =>
+export const what = (p: Package) =>
   p.scope === "runs" ? `${p.runs.length} runs` : p.scope === "run" ? `Run ${p.job_id.slice(0, 8)}` : p.title;
 
-const STATE: Record<string, string> = { preparing: "Preparing", ready: "Ready", failed: "Failed", interrupted: "Interrupted" };
+export const STATE: Record<string, string> = { preparing: "Preparing", ready: "Ready", failed: "Failed", interrupted: "Interrupted" };
 
 interface Props {
   exports: Package[] | null;

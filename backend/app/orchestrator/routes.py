@@ -162,9 +162,16 @@ def list_plugins(user: User = Depends(get_unlocked_user)):
     get_unlocked_user (checks the idle lock but does not count as
     activity). SCRUM-122."""
     reg = get_registry()
+    # Tools the server has switched off, so the UI can say so before a run is refused.
+    notes = {}
+    if not settings.rti_enabled:
+        notes["rti"] = "Turned off on this server."
+    if not settings.tshark_live_capture_enabled:
+        notes["tshark"] = "Live capture is turned off on this server. Importing a capture file still works."
     return PluginListOut(
         plugins=[
-            PluginOut(name=p.name, display_name=p.display_name or p.name, description=p.description)
+            PluginOut(name=p.name, display_name=p.display_name or p.name, description=p.description,
+                      note=notes.get(p.name), enabled=not (p.name == "rti" and not settings.rti_enabled))
             for p in reg.all()
         ],
         load_errors=reg.load_errors,

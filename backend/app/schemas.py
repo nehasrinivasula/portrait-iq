@@ -234,6 +234,8 @@ class PluginOut(BaseModel):
     name: str
     display_name: str
     description: str
+    note: Optional[str] = None   # set when the server has this tool (or part of it) switched off
+    enabled: bool = True         # False: the server refuses to run it at all
 
 
 class PluginListOut(BaseModel):
