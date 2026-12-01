@@ -8,6 +8,10 @@ The lab has no internet: images are built on a laptop, copied over SSH and
 imported into the node's container runtime. Commands on the node run as root
 through `sudo -i`, as the lab notes require for `kubectl`.
 
+For SCRUM-112, [OFFLINE-AUDIT.md](OFFLINE-AUDIT.md) describes building from
+approved internal mirrors and testing the full workflow with public egress
+blocked. The ordinary install below still assumes the build laptop has Wi-Fi.
+
 **Never put lab passwords, `k3s.yaml`, the etcd database or pulled logs in
 this repo, Jira or Slack.** Logins live in the team password manager.
 
