@@ -50,6 +50,16 @@ SECRETS_DIR   ?=#   folder OUTSIDE the repo, one file per secret (backend/SECRET
 API_CHECK_HOUR ?=#  optional, YYYY-MM-DDTHH; default is the last full hour on the node
 
 IMAGE_NAME    ?= portrait-iq
+UBUNTU_IMAGE  ?= ubuntu:22.04
+APT_MIRROR    ?=
+PIP_INDEX_URL ?=
+# Offline builds use an approved internal registry and package mirrors. Supply
+# a distinct tag when the base image or mirror contents change.
+OFFLINE_REGISTRY ?=
+OFFLINE_IMAGE_TAG ?=
+OFFLINE_NETSHOOT_IMAGE ?=
+OFFLINE_TSHARK_IMAGE ?=
+OFFLINE_ALLOWED_HOSTS ?=# comma-separated extra internal DNS names for apt/pip/registry
 # A content hash of exactly what the backend image is built from (the Dockerfile
 # and the files it COPYs: requirements.txt and app/). A changed image gets a new
 # tag so `kubectl apply` rolls the pod on its own; an unchanged image keeps its
@@ -69,7 +79,8 @@ require = $(if $(strip $($(1))),,$(error $(1) is not set. Add it to deploy/lab.m
 
 .DEFAULT_GOAL := help
 .PHONY: help setup test dev dev-nocluster image image-save image-load secrets deploy pod-check \
-        status logs api-check undeploy clean-images clean render bundle ship tool-images
+        status logs api-check undeploy clean-images clean render bundle ship tool-images \
+        offline-image offline-tool-images offline-audit
 
 help:  ## List targets
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -97,7 +108,9 @@ dev-nocluster:  ## Run the backend with fake tool pods and a demo login, no clus
 
 image:  ## Build the image for the MiniEdge's CPU type
 	$(call require,PLATFORM)
-	docker buildx build --platform $(PLATFORM) -t $(IMAGE_NAME):$(TAG) --load backend
+	docker buildx build --platform $(PLATFORM) --build-arg "UBUNTU_IMAGE=$(UBUNTU_IMAGE)" \
+		--build-arg "APT_MIRROR=$(APT_MIRROR)" --build-arg "PIP_INDEX_URL=$(PIP_INDEX_URL)" \
+		-t $(IMAGE_NAME):$(TAG) --load backend
 	@mkdir -p $(BUILD_DIR) && echo $(IMAGE_NAME):$(TAG) > $(BUILD_DIR)/image.ref
 	@echo "Built $(IMAGE_NAME):$(TAG) for $(PLATFORM)"
 
@@ -124,10 +137,44 @@ tool-images:  ## Pull/build the Netshoot and tshark tool images into dist/images
 	docker pull --platform $(PLATFORM) $(NETSHOOT_IMAGE)
 	docker save --platform $(PLATFORM) -o $(BUILD_DIR)/images/tool-netshoot.tar $(NETSHOOT_IMAGE)
 	gzip -f $(BUILD_DIR)/images/tool-netshoot.tar
-	docker buildx build --platform $(PLATFORM) -t $(TSHARK_IMAGE) --load deploy/images/tshark
+	docker buildx build --platform $(PLATFORM) --build-arg "UBUNTU_IMAGE=$(UBUNTU_IMAGE)" \
+		--build-arg "APT_MIRROR=$(APT_MIRROR)" -t $(TSHARK_IMAGE) --load deploy/images/tshark
 	docker save --platform $(PLATFORM) -o $(BUILD_DIR)/images/tool-tshark.tar $(TSHARK_IMAGE)
 	gzip -f $(BUILD_DIR)/images/tool-tshark.tar
 	@ls -lh $(BUILD_DIR)/images/
+
+# Fail before Docker starts if any required offline source is unspecified or
+# points outside the approved registry. Internal apt/pip URLs have no secrets.
+offline-image:  ## Build the backend using only approved internal image/package sources
+	$(call require,PLATFORM)
+	$(call require,OFFLINE_REGISTRY)
+	$(call require,OFFLINE_IMAGE_TAG)
+	$(call require,UBUNTU_IMAGE)
+	$(call require,APT_MIRROR)
+	$(call require,PIP_INDEX_URL)
+	@case "$(UBUNTU_IMAGE)" in "$(OFFLINE_REGISTRY)"/*) ;; *) echo "UBUNTU_IMAGE must come from OFFLINE_REGISTRY" >&2; exit 2;; esac
+	@$(PYTHON) deploy/scripts/offline-audit.py sources --registry "$(OFFLINE_REGISTRY)" \
+		--base-image "$(UBUNTU_IMAGE)" --apt-url "$(APT_MIRROR)" --pip-url "$(PIP_INDEX_URL)" \
+		--allow-hosts "$(OFFLINE_ALLOWED_HOSTS)"
+	@$(MAKE) --no-print-directory image TAG="$(OFFLINE_IMAGE_TAG)"
+
+offline-tool-images:  ## Prepare Netshoot/tshark from approved internal sources
+	$(call require,PLATFORM)
+	$(call require,OFFLINE_REGISTRY)
+	$(call require,UBUNTU_IMAGE)
+	$(call require,APT_MIRROR)
+	$(call require,OFFLINE_NETSHOOT_IMAGE)
+	$(call require,OFFLINE_TSHARK_IMAGE)
+	@case "$(UBUNTU_IMAGE)" in "$(OFFLINE_REGISTRY)"/*) ;; *) echo "UBUNTU_IMAGE must come from OFFLINE_REGISTRY" >&2; exit 2;; esac
+	@case "$(OFFLINE_NETSHOOT_IMAGE)" in "$(OFFLINE_REGISTRY)"/*) ;; *) echo "OFFLINE_NETSHOOT_IMAGE must come from OFFLINE_REGISTRY" >&2; exit 2;; esac
+	@$(PYTHON) deploy/scripts/offline-audit.py sources --registry "$(OFFLINE_REGISTRY)" \
+		--base-image "$(UBUNTU_IMAGE)" --apt-url "$(APT_MIRROR)" --netshoot-image "$(OFFLINE_NETSHOOT_IMAGE)" \
+		--allow-hosts "$(OFFLINE_ALLOWED_HOSTS)"
+	@$(MAKE) --no-print-directory tool-images NETSHOOT_IMAGE="$(OFFLINE_NETSHOOT_IMAGE)" TSHARK_IMAGE="$(OFFLINE_TSHARK_IMAGE)"
+
+offline-audit:  ## Build the frontend and check its assets for public URLs
+	cd frontend && npm run build
+	$(PYTHON) deploy/scripts/offline-audit.py assets frontend/dist
 
 # Loads EVERY .tar.gz in dist/images/, so plugin images (SCRUM-39) only need
 # to be saved there; this target does not change.

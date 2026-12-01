@@ -7,7 +7,13 @@
 #
 # No secrets are baked in: they are mounted at runtime from a Kubernetes
 # Secret (see deploy/k8s/deployment.yaml and backend/SECRETS.md).
-FROM ubuntu:22.04
+ARG UBUNTU_IMAGE=ubuntu:22.04
+FROM ${UBUNTU_IMAGE}
+
+# Set both mirrors for an offline build on a network with internal package
+# services. The default build retains the normal public package sources.
+ARG APT_MIRROR=
+ARG PIP_INDEX_URL=
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -16,6 +22,11 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # tshark/editcap read and trim captures for the tshark plugin (SCRUM-39).
 # No setuid dumpcap: the backend never captures itself.
 RUN echo "wireshark-common wireshark-common/install-setuid boolean false" | debconf-set-selections \
+    && if [ -n "$APT_MIRROR" ]; then \
+         rm -f /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; \
+         printf 'deb %s jammy main restricted universe multiverse\ndeb %s jammy-updates main restricted universe multiverse\ndeb %s jammy-security main restricted universe multiverse\n' \
+           "$APT_MIRROR" "$APT_MIRROR" "$APT_MIRROR" > /etc/apt/sources.list; \
+       fi \
     && apt-get update \
     && apt-get install -y --no-install-recommends python3 python3-venv ca-certificates \
        tshark \
@@ -26,7 +37,9 @@ ENV PATH=/opt/venv/bin:$PATH
 
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN if [ -n "$PIP_INDEX_URL" ]; then \
+      pip --isolated install --no-cache-dir --index-url "$PIP_INDEX_URL" -r requirements.txt; \
+    else pip install --no-cache-dir -r requirements.txt; fi
 
 COPY app ./app
 
