@@ -221,6 +221,28 @@ class Settings(BaseSettings):
     # tar + compress of a multi-GB TSDB can take many minutes.
     prometheus_tsdb_timeout_seconds: int = 3600
 
+    # --- Core dump files (collectors/core_dumps.py) ---
+    # A process memory dump can contain anything, patient data included, so the
+    # collector is off unless this is set, and each run needs a reason (audited).
+    # Like the Prometheus export it runs a short-lived root pod per node that
+    # reads the folders over read-only hostPaths and writes onto our data PVC
+    # (prometheus_tsdb_data_pvc / prometheus_tsdb_data_mount).
+    core_dumps_enabled: bool = False
+    # The host's crash folder. Empty: only the containers' folders are read.
+    core_dumps_host_path: str = "/var/crash"
+    # The folder inside each application container; read through the volume
+    # mounted there (hostPath or emptyDir), never by exec into GE's pods.
+    core_dumps_container_path: str = "/var/corefiles"
+    # Where an emptyDir lives on the node: <root>/pods/<uid>/volumes/kubernetes.io~empty-dir/<name>.
+    core_dumps_kubelet_root: str = "/var/lib/kubelet"
+    # R-4: a file over the per-file cap is skipped; the copy stops at the total
+    # cap (also bounded by the run's max_output_mb).
+    core_dumps_max_file_mb: int = 4096
+    core_dumps_max_total_mb: int = 16000
+    core_dumps_timeout_seconds: int = 1800
+    # Image for the reader pod; empty uses netshoot_image (has find, stat, cp).
+    core_dumps_image: str = ""
+
     class Config:
         env_file = ".env"
 

@@ -126,6 +126,7 @@ class PodRunner:
         extra_volumes: tuple[dict, ...] = (),
         extra_mounts: tuple[dict, ...] = (),
         secret_mount: tuple[str, str] | None = None,
+        node_name: str | None = None,
     ) -> None:
         """Start a pod that runs command (usually a long sleep) so the plugin
         can exec its checks in it. Only /tmp is writable, unless extra_volumes
@@ -135,12 +136,16 @@ class PodRunner:
         TSDB export (SCRUM-105): a root pod with a read-only hostPath onto the
         node's Prometheus data and a writable mount of the backend's data PVC,
         so a multi-GB file is written straight to where the backend reads it
-        rather than streamed out over exec. Every other plugin leaves them unset
+        rather than streamed out over exec. The core dump collector uses them
+        the same way (read-only hostPaths onto the crash folders). Every other plugin leaves them unset
         and keeps the locked-down default (non-root, no host access).
 
         secret_mount, when given, is (secret_name, mount_path): that Secret is
         mounted read-only at mount_path, each of its keys appearing as a file.
-        Used for the DDS security files rtiddsspy needs (SCRUM-39)."""
+        Used for the DDS security files rtiddsspy needs (SCRUM-39).
+
+        node_name pins the pod to one node, for a hostPath that only exists
+        there (the core dump collector reads each node's own folders)."""
         labels = {
             **TOOL_LABELS,
             "portrait-iq/tool": tool.replace("_", "-"),
@@ -182,6 +187,8 @@ class PodRunner:
                 "volumes": volumes,
             },
         }
+        if node_name:
+            body["spec"]["nodeName"] = node_name
         if secret_mount is not None:
             secret_name, mount_path = secret_mount
             # Read-only, and the key is 0444 inside this single-use tool pod.

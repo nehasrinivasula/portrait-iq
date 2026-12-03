@@ -26,6 +26,9 @@ export const TSDB_SCOPES = [
 export type TsdbScope = (typeof TSDB_SCOPES)[number]["id"];
 export const TSDB_DEFAULT_SCOPE: TsdbScope = "full";
 
+/** Core dumps can hold patient data: each run needs a reason (core_dumps.py, audited). */
+export const CORE_DUMPS_REASON_MAX = 500;
+
 /** Named capture filters the backend expands (docs/plugins-api.md). */
 export const TSHARK_PRESETS = [
   { id: "rti_all", label: "All UMF RTI traffic", hint: "Domains 7, 12 and 13" },
@@ -55,6 +58,7 @@ export interface Choices {
   rti: RtiChoice;
   netshoot: { ports: string; dnsNames: string; extraTargets: string };
   prometheus_tsdb: { scope: TsdbScope };
+  core_dumps: { reason: string };
 }
 
 export const defaultChoices = (): Choices => ({
@@ -65,6 +69,7 @@ export const defaultChoices = (): Choices => ({
   rti: { domain: 12, durationS: String(RTI_DEFAULT_S) },
   netshoot: { ports: "22, 443, 6443", dnsNames: "kubernetes.default.svc.cluster.local, axone-log-export-tcp.pm.svc.cluster.local", extraTargets: "" },
   prometheus_tsdb: { scope: TSDB_DEFAULT_SCOPE },
+  core_dumps: { reason: "" },
 });
 
 const splitList = (value: string) => value.split(",").map((item) => item.trim()).filter(Boolean);
@@ -106,6 +111,12 @@ export function validateChoices(selected: Set<string>, c: Choices): Record<strin
     const e = wholeSeconds(c.rti.durationS, RTI_DURATION);
     if (e) errs["rti.duration"] = e;
   }
+  if (selected.has("core_dumps")) {
+    const reason = c.core_dumps.reason.trim();
+    if (!reason) errs["core_dumps.reason"] = "Say why the core dumps are needed (it goes in the audit log).";
+    else if (reason.length > CORE_DUMPS_REASON_MAX)
+      errs["core_dumps.reason"] = `Keep the reason under ${CORE_DUMPS_REASON_MAX} characters.`;
+  }
   if (selected.has("netshoot")) {
     const ports = splitList(c.netshoot.ports);
     if (ports.length > 20 || ports.some((port) => !validPort(port)))
@@ -135,6 +146,7 @@ export function buildOptions(selected: Set<string>, c: Choices): Record<string, 
   }
   if (selected.has("rti")) out.rti = { domain: c.rti.domain, duration_s: Number(c.rti.durationS) };
   if (selected.has("prometheus_tsdb")) out.prometheus_tsdb = { scope: c.prometheus_tsdb.scope };
+  if (selected.has("core_dumps")) out.core_dumps = { reason: c.core_dumps.reason.trim() };
   if (selected.has("netshoot")) out.netshoot = {
     ports: splitList(c.netshoot.ports).map(Number), dns_names: splitList(c.netshoot.dnsNames),
     extra_targets: splitList(c.netshoot.extraTargets),

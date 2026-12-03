@@ -196,6 +196,71 @@ def test_tsdb_archive_is_included_in_an_unmasked_export(env):
     assert arcname in open_zip(client).namelist()
 
 
+# --- core dumps (collectors/core_dumps.py): filed by node, pod and container -------------------------------------
+
+CORE = "node-a/pods/pm/view-pod-7f9/view/core.view.123"
+CRASH = "node-a/host/var-crash/_usr_bin_portrait.0.crash"
+
+
+def _seed_core_dumps():
+    out = job_output_dir("job-1") / "core_dumps"
+    (out / CORE).parent.mkdir(parents=True, exist_ok=True)
+    (out / CRASH).parent.mkdir(parents=True, exist_ok=True)
+    (out / CORE).write_bytes(b"\x7fELF\x02\x01\x01\x00" + bytes(range(256)))
+    (out / CRASH).write_text(f"ProblemType: Crash\nCmdline: viewer --patient {SSN}\n")
+    (out / "core_dumps.json").write_text(json.dumps({"files": [{"file": CORE}, {"file": CRASH}]}))
+    results_path = job_output_dir("job-1") / "results.json"
+    results = json.loads(results_path.read_text())
+    results.append({"tool": "core_dumps", "summary": "2 core dump files collected.", "warnings": [],
+                    "artifact_paths": [str(out / CORE), str(out / CRASH), str(out / "core_dumps.json")]})
+    results_path.write_text(json.dumps(results))
+
+
+def test_unmasked_export_keeps_core_dumps_in_their_pod_and_container_folders(env):
+    client, _ = env
+    _seed_core_dumps()
+    status = export(client, mask=False)
+    z = open_zip(client)
+    names = set(z.namelist())
+    assert {f"tools/core_dumps/{CORE}", f"tools/core_dumps/{CRASH}", "tools/core_dumps/core_dumps.json"} <= names
+    # Other tools' files are still flat in their folders.
+    assert "tools/tshark/capture.pcap" in names
+    results = json.loads(z.read("tools/results.json"))
+    core = next(r for r in results if r["tool"] == "core_dumps")
+    assert f"tools/core_dumps/{CORE}" in core["artifact_paths"]
+    # The binary dump is in the zip but could not be scanned; the privacy report says so.
+    report = json.loads(z.read("privacy/report.json"))["tools"]
+    entry = next(f for f in report["files"] if f["file"] == CORE)
+    assert entry["included"] and not entry["scanned"]
+    assert any(CORE in w and "could not be scanned" in w for w in status["warnings"])
+    manifest = {m["key"]: m for m in json.loads(z.read("system/manifest.json"))}
+    assert manifest["core_dumps"]["status"] == "included"
+    assert set(manifest["core_dumps"]["files"]) == {f"tools/core_dumps/{CORE}", f"tools/core_dumps/{CRASH}"}
+
+
+def test_masked_export_leaves_binary_core_dumps_out_and_masks_crash_reports(env):
+    client, _ = env
+    _seed_core_dumps()
+    status = export(client)                                         # masked (default)
+    z = open_zip(client)
+    assert f"tools/core_dumps/{CORE}" not in z.namelist()
+    crash = z.read(f"tools/core_dumps/{CRASH}").decode()
+    assert "ProblemType: Crash" in crash and SSN not in crash
+    tools = next(s for s in status["steps"] if s["id"] == "tools")
+    assert any(CORE in i["item"] and "only text files can be masked" in i["reason"] for i in tools["issues"])
+    manifest = {m["key"]: m for m in json.loads(z.read("system/manifest.json"))}
+    assert manifest["core_dumps"]["files"] == [f"tools/core_dumps/{CRASH}"]
+
+
+def test_preview_shows_core_dumps_when_the_run_collected_some(env):
+    client, _ = env
+    sysf = {x["key"]: x for x in client.get("/api/jobs/job-1/package/preview").json()["system"]}
+    assert sysf["core_dumps"]["available"] is False and "CORE_DUMPS_ENABLED" in sysf["core_dumps"]["needed"]
+    _seed_core_dumps()
+    sysf = {x["key"]: x for x in client.get("/api/jobs/job-1/package/preview").json()["system"]}
+    assert sysf["core_dumps"]["available"] is True
+
+
 def test_exports_root_uses_the_reserved_name_excluded_from_retention():
     # The packaging export store and the retention exclusion must name the same
     # folder, or run pruning could delete every export (allen re-review #1).
