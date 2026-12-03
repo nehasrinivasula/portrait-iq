@@ -23,6 +23,7 @@ from app.storage.routes import router as logs_router
 from app.tasks.routes import router as tasks_router
 from app.timeline.routes import router as timeline_router
 from app.tasks.service import recover_interrupted_tasks
+from app.viewer.routes import control_router as tsdb_viewer_router, proxy_router as tsdb_view_proxy_router
 
 # Before anything logs, so every record (including startup) is masked. SCRUM-72.
 install_log_redaction()
@@ -36,6 +37,10 @@ app.include_router(tasks_router, prefix="/api/tasks", tags=["tasks"])
 app.include_router(audit_router, prefix="/api/audit", tags=["audit"])
 app.include_router(cleanup_router, prefix="/api/cleanup", tags=["cleanup"])
 app.include_router(timeline_router, prefix="/api", tags=["timeline"])
+# TSDB viewer (SCRUM-131): control API, and the reverse-proxy to the viewer pod's
+# Grafana. Kept on distinct paths (tsdb-viewer vs tsdb-view) so they don't collide.
+app.include_router(tsdb_viewer_router, prefix="/api/tsdb-viewer", tags=["tsdb-viewer"])
+app.include_router(tsdb_view_proxy_router, prefix="/api/tsdb-view", tags=["tsdb-viewer"])
 
 
 @app.exception_handler(AuthError)

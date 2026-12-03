@@ -5,6 +5,7 @@ import { runHeadline } from "../plugins/progress";
 import { stepLabel } from "./runStatus";
 import JobResultsPage from "./JobResultsPage";
 import KubernetesResultPage from "./KubernetesResultPage";
+import TsdbViewer from "./TsdbViewer";
 import "./jobResults.css";
 
 /** Netshoot and Kubernetes diagnostics have their own pages; every other tool gets this one. */
@@ -109,6 +110,8 @@ function ToolResultPage() {
       ) : job && !error && (
         <p className="muted">{running ? `${name} has not finished yet…` : `${name} produced no result in this run. It may not have been selected, or the run stopped before it started.`}</p>
       )}
+
+      {tool === "prometheus_tsdb" && mine && !("error" in mine) && <TsdbViewer jobId={jobId} />}
 
       {others.length > 0 && (
         <section aria-labelledby="others-head">

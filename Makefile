@@ -34,6 +34,7 @@ NODE_PORT     ?= 30080
 TSHARK_LIVE_CAPTURE ?= false
 GRAFANA_BASE_URL ?=#  in-cluster Grafana for the system-health collector (SCRUM-105); empty = off
 PROMETHEUS_TSDB_HOSTPATH ?=#  node path to the Prometheus data dir for the TSDB export (SCRUM-105); empty = off
+TSDB_VIEWER ?= false#  true to enable viewing an exported TSDB in Grafana (SCRUM-131); needs `make tool-images`
 RTI ?= false
 RTI_IMAGE ?= docker-axone-all/axone-umf-rtitools:branch-latest
 # The -WithWAN QoS carries the umfwan_server_* profiles the collector drives
@@ -69,7 +70,7 @@ require = $(if $(strip $($(1))),,$(error $(1) is not set. Add it to deploy/lab.m
 
 .DEFAULT_GOAL := help
 .PHONY: help setup test dev dev-nocluster image image-save image-load secrets deploy pod-check \
-        status logs api-check undeploy clean-images clean render bundle ship tool-images
+        status logs api-check undeploy clean-images clean render bundle ship tool-images viewer-images
 
 help:  ## List targets
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -116,6 +117,9 @@ image-save: image  ## Save the image to dist/images/ for copying to the lab
 # changes; delete dist/images/tool-*.tar.gz afterwards to stop re-copying them.
 NETSHOOT_IMAGE ?= nicolaka/netshoot:v0.13
 TSHARK_IMAGE   ?= portrait-iq-tshark:0.1
+# TSDB viewer images (SCRUM-131): version-matched to the lab so the blocks replay.
+TSDB_VIEWER_PROM_IMAGE    ?= prom/prometheus:v3.5.0
+TSDB_VIEWER_GRAFANA_IMAGE ?= grafana/grafana:12.3.0
 
 tool-images:  ## Pull/build the Netshoot and tshark tool images into dist/images/
 	$(call require,PLATFORM)
@@ -127,6 +131,23 @@ tool-images:  ## Pull/build the Netshoot and tshark tool images into dist/images
 	docker buildx build --platform $(PLATFORM) -t $(TSHARK_IMAGE) --load deploy/images/tshark
 	docker save --platform $(PLATFORM) -o $(BUILD_DIR)/images/tool-tshark.tar $(TSHARK_IMAGE)
 	gzip -f $(BUILD_DIR)/images/tool-tshark.tar
+	@ls -lh $(BUILD_DIR)/images/
+
+# TSDB viewer images (SCRUM-131): Prometheus + Grafana, version-matched to the
+# lab. Standalone (no tshark-branch guard) and includes netshoot (the viewer's
+# extract init container) so it is self-sufficient. image-load copies them too.
+viewer-images:  ## Pull the TSDB-viewer images (Prometheus, Grafana, netshoot) into dist/images/
+	$(call require,PLATFORM)
+	@mkdir -p $(BUILD_DIR)/images
+	docker pull --platform $(PLATFORM) $(TSDB_VIEWER_PROM_IMAGE)
+	docker save --platform $(PLATFORM) -o $(BUILD_DIR)/images/tool-prometheus.tar $(TSDB_VIEWER_PROM_IMAGE)
+	gzip -f $(BUILD_DIR)/images/tool-prometheus.tar
+	docker pull --platform $(PLATFORM) $(TSDB_VIEWER_GRAFANA_IMAGE)
+	docker save --platform $(PLATFORM) -o $(BUILD_DIR)/images/tool-grafana.tar $(TSDB_VIEWER_GRAFANA_IMAGE)
+	gzip -f $(BUILD_DIR)/images/tool-grafana.tar
+	docker pull --platform $(PLATFORM) $(NETSHOOT_IMAGE)
+	docker save --platform $(PLATFORM) -o $(BUILD_DIR)/images/tool-netshoot.tar $(NETSHOOT_IMAGE)
+	gzip -f $(BUILD_DIR)/images/tool-netshoot.tar
 	@ls -lh $(BUILD_DIR)/images/
 
 # Loads EVERY .tar.gz in dist/images/, so plugin images (SCRUM-39) only need
@@ -159,6 +180,7 @@ render:
 		sed -e "s|__IMAGE__|$$image|" -e "s|__LOG_EXPORT_URL__|$(LOG_EXPORT_URL)|" \
 		    -e "s|__NODE_PORT__|$(NODE_PORT)|" -e "s|__NAMESPACE__|$(NAMESPACE)|" \
 		    -e "s|__TSHARK_LIVE_CAPTURE__|$(TSHARK_LIVE_CAPTURE)|" \
+		    -e "s|__TSDB_VIEWER__|$(TSDB_VIEWER)|" \
 		    -e "s|__GRAFANA_BASE_URL__|$(GRAFANA_BASE_URL)|" \
 		    -e "s|__PROMETHEUS_TSDB_HOSTPATH__|$(PROMETHEUS_TSDB_HOSTPATH)|" \
 		    -e "s|__DIAGNOSTICS_NAMESPACES__|$(DIAGNOSTICS_NAMESPACES)|" \

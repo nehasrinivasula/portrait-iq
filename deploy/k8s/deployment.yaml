@@ -99,6 +99,12 @@ spec:
             # the one privileged tool pod; keep the value accurate.
             - name: PROMETHEUS_TSDB_HOSTPATH
               value: "__PROMETHEUS_TSDB_HOSTPATH__"
+            # TSDB viewer (SCRUM-131): off unless TSDB_VIEWER = true in
+            # deploy/lab.mk. When on, viewing an exported prometheus_tsdb archive
+            # launches a short-lived Prometheus + Grafana pod (images imported by
+            # `make viewer-images`) that the backend reverse-proxies to the app.
+            - name: TSDB_VIEWER_ENABLED
+              value: "__TSDB_VIEWER__"
             # Kubernetes diagnostics reads these namespaces, read-only: ours and
             # Portrait's (deploy/k8s/tool-rbac.yaml, deploy/k8s-portrait/).
             - name: K8S_DIAGNOSTICS_NAMESPACES
