@@ -312,6 +312,12 @@ def start(job_id: str) -> ViewerHandle:
 
         runner = k8s.get_pod_runner()
         pod = k8s.pod_name("tsdb-viewer", job_id)
+        # Clear any pod left with this (deterministic) name -- e.g. an orphan from
+        # a backend restart, which drops the in-memory handle but not the pod --
+        # so create_manifest does not fail "already exists".
+        if runner.exists(pod):
+            runner.delete(pod)
+            runner.wait_gone(pod, 30)
         runner.create_manifest(
             name=pod, tool="tsdb_viewer", job_id=job_id,
             spec=_pod_spec(job_id), deadline_s=settings.tsdb_viewer_deadline_seconds,

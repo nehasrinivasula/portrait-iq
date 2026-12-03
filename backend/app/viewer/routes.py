@@ -23,7 +23,6 @@ import time
 
 import httpx
 from fastapi import APIRouter, Depends, Request, Response, status
-from fastapi.responses import StreamingResponse
 
 from app.auth import (User, _b64decode, _b64encode, _configured_demo_credentials,
                       _sign, get_active_user)
@@ -122,26 +121,21 @@ async def _proxy(job_id: str, request: Request, tail: str) -> Response:
         target += f"?{request.url.query}"
     fwd_headers = {k: v for k, v in request.headers.items() if k.lower() not in _HOP}
     body = await request.body()
-    client = httpx.AsyncClient(timeout=30.0)
-    try:
-        upstream = await client.request(request.method, target, headers=fwd_headers,
-                                        content=body, follow_redirects=False)
-    except httpx.HTTPError:
-        await client.aclose()
-        return Response(status_code=status.HTTP_502_BAD_GATEWAY)
-    resp_headers = {k: v for k, v in upstream.headers.items() if k.lower() not in _HOP}
-
-    async def _stream():
+    # Buffer the upstream response and return it whole. Grafana's UI responses
+    # (HTML, JS bundles, JSON) are small enough, and streaming it back with
+    # aiter_raw() after client.request() has already read the body truncates the
+    # response (ERR_INCOMPLETE_CHUNKED_ENCODING -> blank page).
+    async with httpx.AsyncClient(timeout=30.0) as client:
         try:
-            async for chunk in upstream.aiter_raw():
-                yield chunk
-        finally:
-            await upstream.aclose()
-            await client.aclose()
-
-    return StreamingResponse(_stream(), status_code=upstream.status_code,
-                             headers=resp_headers,
-                             media_type=upstream.headers.get("content-type"))
+            upstream = await client.request(request.method, target, headers=fwd_headers,
+                                            content=body, follow_redirects=False)
+        except httpx.HTTPError:
+            return Response(status_code=status.HTTP_502_BAD_GATEWAY)
+        content = upstream.content
+    # Drop hop-by-hop + length/encoding headers; Starlette recomputes them, and
+    # content-type is preserved from the upstream headers.
+    resp_headers = {k: v for k, v in upstream.headers.items() if k.lower() not in _HOP}
+    return Response(content=content, status_code=upstream.status_code, headers=resp_headers)
 
 
 @proxy_router.api_route("/{job_id}", methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"])
