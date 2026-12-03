@@ -96,9 +96,15 @@ spec:
             #     -o jsonpath='{.spec.hostPath.path}'
             # Empty leaves the tool off. When set, this collector runs a
             # short-lived ROOT pod with a read-only hostPath onto that dir --
-            # the one privileged tool pod; keep the value accurate.
+            # a privileged tool pod (like core dumps); keep the value accurate.
             - name: PROMETHEUS_TSDB_HOSTPATH
               value: "__PROMETHEUS_TSDB_HOSTPATH__"
+            # Core dump files: off unless CORE_DUMPS = true in deploy/lab.mk. When
+            # on, a short-lived ROOT pod per node reads /var/crash and the volumes
+            # behind each container's /var/corefiles over read-only hostPaths.
+            # Dumps can hold patient data: needs the mentors' approval.
+            - name: CORE_DUMPS_ENABLED
+              value: "__CORE_DUMPS__"
             # Kubernetes diagnostics reads these namespaces, read-only: ours and
             # Portrait's (deploy/k8s/tool-rbac.yaml, deploy/k8s-portrait/).
             - name: K8S_DIAGNOSTICS_NAMESPACES

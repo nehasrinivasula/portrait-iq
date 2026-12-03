@@ -7,7 +7,7 @@ import { acquireCmsForJob, acquireForJob, listSources, type AcquisitionResult } 
 import TimeFramePicker from "../logs/TimeFramePicker";
 import { defaultTimeFrame, resolveTimeFrame, toApi } from "../logs/timeframe";
 import { getJobConfiguration, listPlugins, startJob, uploadPcap, type Job, type JobConfiguration, type Plugin } from "./api";
-import { PrometheusTsdbOptions, RtiOptions, TsharkOptions } from "./ToolOptions";
+import { CoreDumpsOptions, PrometheusTsdbOptions, RtiOptions, TsharkOptions } from "./ToolOptions";
 import { buildOptions, defaultChoices, validateChoices, validateTargetIp } from "./options";
 import { useJobs } from "../jobs/JobsContext";
 import DeviceFinder from "../devices/DeviceFinder";
@@ -260,6 +260,7 @@ export default function PluginPicker({ onStarted, locked }: {
                 )}
                 {on && p.name === "rti" && <RtiOptions uid={uid} choices={choices} onChoices={setChoices} errors={fieldErrors} />}
                 {on && p.name === "prometheus_tsdb" && <PrometheusTsdbOptions uid={uid} choices={choices} onChoices={setChoices} />}
+                {on && p.name === "core_dumps" && <CoreDumpsOptions uid={uid} choices={choices} onChoices={setChoices} errors={fieldErrors} />}
                 {on && p.name === "netshoot" && <div className="plugin-options">
                   {([
                     ["Ports", "ports", "ports"], ["DNS names", "dnsNames", "dnsNames"],
