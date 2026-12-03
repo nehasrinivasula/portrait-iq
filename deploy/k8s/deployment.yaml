@@ -37,6 +37,10 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: portrait-iq
+        # Distinguishes the backend pods from the web (nginx) pods, which share
+        # the app.kubernetes.io/name so `make undeploy` removes both. The two
+        # Services select on this component so each reaches only its own pods.
+        app.kubernetes.io/component: backend
     spec:
       # Lets the backend start and delete its tool pods (deploy/k8s/tool-rbac.yaml).
       serviceAccountName: portrait-iq

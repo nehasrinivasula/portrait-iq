@@ -24,8 +24,16 @@ git rev-parse --git-dir >/dev/null 2>&1 || exit 0
 
 # The paths the Dockerfile builds from, relative to the repo root. Only the ones
 # that exist are hashed, so a non-standard layout degrades instead of failing.
+if [ "$CTX" = "frontend" ]; then
+	# The web image builds from the whole frontend dir; node_modules and dist are
+	# .gitignored, so the content hash is just the source + build config (a test
+	# change may bump the tag, which is a cheap rollout for the tiny web image).
+	CANDIDATES="frontend"
+else
+	CANDIDATES="$CTX/Dockerfile $CTX/requirements.txt $CTX/app"
+fi
 INPUTS=""
-for p in "$CTX/Dockerfile" "$CTX/requirements.txt" "$CTX/app"; do
+for p in $CANDIDATES; do
 	[ -e "$p" ] && INPUTS="$INPUTS $p"
 done
 [ -n "$INPUTS" ] || exit 0

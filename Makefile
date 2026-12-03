@@ -58,6 +58,10 @@ IMAGE_NAME    ?= portrait-iq
 # frontend/docs change, or an edit to backend/tests/ -- never forces a rollout.
 # See deploy/scripts/image-tag.sh; tested in backend/tests/test_image_tag.py.
 TAG           := $(shell deploy/scripts/image-tag.sh backend)
+# The web (nginx SPA) image is tagged from the frontend's own content, so a
+# frontend-only change rolls the web pod but not the backend (and vice versa).
+FRONTEND_IMAGE_NAME ?= portrait-iq-web
+FRONTEND_TAG        := $(shell deploy/scripts/image-tag.sh frontend)
 BUILD_DIR     := dist
 BUNDLE_DIR    := $(BUILD_DIR)/remote
 
@@ -70,7 +74,7 @@ require = $(if $(strip $($(1))),,$(error $(1) is not set. Add it to deploy/lab.m
 
 .DEFAULT_GOAL := help
 .PHONY: help setup test dev dev-nocluster image image-save image-load secrets deploy pod-check \
-        status logs api-check undeploy clean-images clean render bundle ship tool-images viewer-images
+        status logs api-check undeploy clean-images clean render bundle ship tool-images viewer-images frontend-image
 
 help:  ## List targets
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -106,6 +110,17 @@ image-save: image  ## Save the image to dist/images/ for copying to the lab
 	@mkdir -p $(BUILD_DIR)/images && rm -f $(BUILD_DIR)/images/$(IMAGE_NAME)-*.tar.gz
 	docker save --platform $(PLATFORM) -o $(BUILD_DIR)/images/$(IMAGE_NAME)-$(TAG).tar $(IMAGE_NAME):$(TAG)
 	gzip -f $(BUILD_DIR)/images/$(IMAGE_NAME)-$(TAG).tar
+	@ls -lh $(BUILD_DIR)/images/
+
+# The web (nginx SPA) image: built from frontend/, saved next to the backend
+# image so image-load copies it too. render fills __FRONTEND_IMAGE__ from the ref.
+frontend-image:  ## Build + save the web (nginx SPA) image into dist/images/
+	$(call require,PLATFORM)
+	docker buildx build --platform $(PLATFORM) -t $(FRONTEND_IMAGE_NAME):$(FRONTEND_TAG) --load frontend
+	@mkdir -p $(BUILD_DIR)/images && rm -f $(BUILD_DIR)/images/$(FRONTEND_IMAGE_NAME)-*.tar.gz
+	docker save --platform $(PLATFORM) -o $(BUILD_DIR)/images/$(FRONTEND_IMAGE_NAME)-$(FRONTEND_TAG).tar $(FRONTEND_IMAGE_NAME):$(FRONTEND_TAG)
+	gzip -f $(BUILD_DIR)/images/$(FRONTEND_IMAGE_NAME)-$(FRONTEND_TAG).tar
+	@mkdir -p $(BUILD_DIR) && echo $(FRONTEND_IMAGE_NAME):$(FRONTEND_TAG) > $(BUILD_DIR)/frontend-image.ref
 	@ls -lh $(BUILD_DIR)/images/
 
 # docker save writes to a file, not a pipe, so a failed save stops make
@@ -161,10 +176,11 @@ image-load:  ## Copy dist/images/*.tar.gz to the node and import them
 	$(REMOTE) load-images
 
 # Sub-makes rather than prerequisites, so the order holds even under make -j.
-ship:  ## Build and save the image, then copy and import it on the node
+ship:  ## Build and save the backend + web images, then copy and import them on the node
 	@$(MAKE) --no-print-directory image-save
+	@$(MAKE) --no-print-directory frontend-image
 	@$(MAKE) --no-print-directory image-load
-	@echo "Image $$(cat $(BUILD_DIR)/image.ref) is on the node. Run make deploy to use it."
+	@echo "Images $$(cat $(BUILD_DIR)/image.ref) + $$(cat $(BUILD_DIR)/frontend-image.ref) are on the node. Run make deploy to use them."
 
 # --- Lab ------------------------------------------------------------------
 
@@ -176,8 +192,9 @@ render:
 	@printf "NAMESPACE='%s'\nIMPORT_CMD='%s'\nTAG_CMD='%s'\nIMAGE_ALIAS_PREFIX='%s'\nLOG_EXPORT_URL='%s'\nLOG_EXPORT_SERVICE='%s'\nAPI_CHECK_HOUR='%s'\nPORTRAIT_NAMESPACE='%s'\n" \
 		"$(NAMESPACE)" "$(IMPORT_CMD)" "$(TAG_CMD)" "$(IMAGE_ALIAS_PREFIX)" "$(LOG_EXPORT_URL)" "$(LOG_EXPORT_SERVICE)" "$(API_CHECK_HOUR)" "$(LOG_EXPORT_NAMESPACE)" > $(BUNDLE_DIR)/config.env
 	@image=$$(cat $(BUILD_DIR)/image.ref 2>/dev/null || echo "$(IMAGE_NAME):unbuilt"); \
+	fimage=$$(cat $(BUILD_DIR)/frontend-image.ref 2>/dev/null || echo "$(FRONTEND_IMAGE_NAME):unbuilt"); \
 	for f in deploy/k8s/*.yaml; do \
-		sed -e "s|__IMAGE__|$$image|" -e "s|__LOG_EXPORT_URL__|$(LOG_EXPORT_URL)|" \
+		sed -e "s|__IMAGE__|$$image|" -e "s|__FRONTEND_IMAGE__|$$fimage|" -e "s|__LOG_EXPORT_URL__|$(LOG_EXPORT_URL)|" \
 		    -e "s|__NODE_PORT__|$(NODE_PORT)|" -e "s|__NAMESPACE__|$(NAMESPACE)|" \
 		    -e "s|__TSHARK_LIVE_CAPTURE__|$(TSHARK_LIVE_CAPTURE)|" \
 		    -e "s|__TSDB_VIEWER__|$(TSDB_VIEWER)|" \
