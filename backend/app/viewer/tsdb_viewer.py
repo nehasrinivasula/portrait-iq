@@ -294,6 +294,26 @@ def _head_window(prom_base: str) -> tuple[int | None, int | None]:
         return None, None
 
 
+def _delete_viewer_pods(runner) -> None:
+    """Delete every tsdb-viewer pod in the namespace, found by LABEL. The pod
+    name carries a unique suffix, so the in-memory handle is the only record of a
+    given pod's name -- and it is lost on a backend restart. Finding pods by the
+    tool label instead clears an orphan (from a restart, or a stop that raced a
+    restart) regardless of its name. Waits for each to be gone so the node's
+    memory is actually freed before a new viewer starts."""
+    try:
+        names = [p.name for p in runner.list_tool_pods() if p.tool == "tsdb-viewer"]
+    except PluginError:
+        return
+    for name in names:
+        try:
+            runner.delete(name)
+        except PluginError:
+            pass
+    for name in names:
+        runner.wait_gone(name, 30)
+
+
 def start(job_id: str) -> ViewerHandle:
     """Launch (or relaunch) the viewer for a job that has a prometheus_tsdb
     archive. Replaces any running viewer. Returns the handle once Grafana and
@@ -304,20 +324,16 @@ def start(job_id: str) -> ViewerHandle:
     archive = _find_archive(job_id)
 
     with _lock:
-        if _active is not None:
-            _stop_locked()
+        runner = k8s.get_pod_runner()
+        # Clear any running or orphaned viewer first (by label), so only one
+        # viewer runs at a time on the memory-tight node.
+        _delete_viewer_pods(runner)
+        _active = None
 
         _render_config(job_id)
         blk_lo, blk_hi = _archive_window(archive)
 
-        runner = k8s.get_pod_runner()
         pod = k8s.pod_name("tsdb-viewer", job_id)
-        # Clear any pod left with this (deterministic) name -- e.g. an orphan from
-        # a backend restart, which drops the in-memory handle but not the pod --
-        # so create_manifest does not fail "already exists".
-        if runner.exists(pod):
-            runner.delete(pod)
-            runner.wait_gone(pod, 30)
         runner.create_manifest(
             name=pod, tool="tsdb_viewer", job_id=job_id,
             spec=_pod_spec(job_id), deadline_s=settings.tsdb_viewer_deadline_seconds,
@@ -357,12 +373,9 @@ def start(job_id: str) -> ViewerHandle:
 
 def _stop_locked() -> None:
     global _active
-    if _active is None:
-        return
-    try:
-        k8s.get_pod_runner().delete(_active.pod)
-    except PluginError:
-        pass
+    # Delete by label, not just the handle's pod: stop must clear an orphan even
+    # when the in-memory handle was lost (e.g. the backend restarted since start).
+    _delete_viewer_pods(k8s.get_pod_runner())
     _active = None
 
 
