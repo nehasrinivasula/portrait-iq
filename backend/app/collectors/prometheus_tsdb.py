@@ -221,6 +221,12 @@ class PrometheusTsdbCollector(Collector):
         cap_kb = settings.prometheus_tsdb_max_output_mb * 1024
         timeout = settings.prometheus_tsdb_timeout_seconds
 
+        # The export pod runs non-root (the TSDB's uid) but shares the backend's
+        # fsGroup, so make the output dir group-writable + setgid first (the
+        # backend owns it) -- otherwise the pod can't create the archive here.
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_dir.chmod(0o2775)
+
         # 1) Ask Prometheus for a consistent, immutable snapshot (admin API).
         snap = self._take_snapshot()
 
