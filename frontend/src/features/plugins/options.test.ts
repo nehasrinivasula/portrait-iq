@@ -13,7 +13,6 @@ describe("validateTargetIp", () => {
 describe("validateChoices / buildOptions", () => {
   it("only validates and sends options for selected tools", () => {
     const c = defaultChoices();
-    c.rti.durationS = "1";
     expect(validateChoices(new Set(["netshoot"]), c)).toEqual({});
     expect(buildOptions(new Set(["netshoot"]), c)).toEqual({ netshoot: {
       ports: [22, 443, 6443],
@@ -37,25 +36,17 @@ describe("validateChoices / buildOptions", () => {
     expect(validateChoices(new Set(["tshark"]), c)["tshark.duration"]).toBeDefined();
     c.tshark.durationS = "900";   // tshark takes up to 15 minutes
     expect(validateChoices(new Set(["tshark"]), c)["tshark.duration"]).toBeUndefined();
-    for (const bad of ["9", "301", "900"]) {   // RTI only 10 to 300 s (rti.py)
-      c.rti.durationS = bad;
-      expect(validateChoices(new Set(["rti"]), c)["rti.duration"]).toBeDefined();
-    }
-    c.rti.durationS = "30";
     c.tshark.durationS = "60";
-    expect(buildOptions(new Set(["tshark", "rti"]), c)).toEqual({
+    expect(buildOptions(new Set(["tshark"]), c)).toEqual({
       tshark: { mode: "run", duration_s: 60, interface: "any", filter_preset: "rti_all" },
-      rti: { domain: 12, duration_s: 30 },
     });
   });
 
   it("requires an uploaded export for RTI import and sends artifact + upload_id", () => {
     const c = defaultChoices();
-    c.rti.mode = "import";
     expect(validateChoices(new Set(["rti"]), c)["rti.upload"]).toMatch(/\.xml/);   // admin_console default
     c.rti.artifact = "monitor";
     expect(validateChoices(new Set(["rti"]), c)["rti.upload"]).toMatch(/\.ser/);
-    c.rti.durationS = "1";   // ignored in import mode, so no duration error
     c.rti.uploadId = "deadbeef";
     expect(validateChoices(new Set(["rti"]), c)).toEqual({});
     expect(buildOptions(new Set(["rti"]), c)).toEqual({

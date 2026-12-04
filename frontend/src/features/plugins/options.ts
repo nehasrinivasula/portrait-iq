@@ -3,10 +3,9 @@
 
 export { validateTargetIp } from "../../validation";
 
-/** Each live tool's length limits (tshark.py: 5 to 900 s; rti.py: 10 to 300 s). */
+/** tshark's capture length limits (tshark.py: 5 to 900 s). */
 export interface DurationLimits { min: number; max: number }
 export const TSHARK_DURATION: DurationLimits = { min: 5, max: 900 };
-export const RTI_DURATION: DurationLimits = { min: 10, max: 300 };
 export const DURATION_PRESETS = [
   { s: 30, label: "30 sec" },
   { s: 60, label: "1 min" },
@@ -14,8 +13,6 @@ export const DURATION_PRESETS = [
   { s: 900, label: "15 min" },
 ] as const;
 export const TSHARK_DEFAULT_S = 60;
-export const RTI_DEFAULT_S = 30;
-export const RTI_DOMAINS = [7, 12, 13] as const;
 
 /** Named capture filters the backend expands (docs/plugins-api.md). */
 export const TSHARK_PRESETS = [
@@ -50,10 +47,8 @@ export interface TsharkChoice {
   interfaceName: string;
 }
 export interface RtiChoice {
-  /** run = live rtiddsspy; import = ingest an uploaded RTI GUI export. */
-  mode: "run" | "import";
-  domain: number;
-  durationS: string;
+  /** The RTI tool is import-only: ingest an uploaded RTI GUI export (.xml/.ser).
+   * Live rtiddsspy is not offered -- the deliverable is the GUI export flow. */
   artifact: RtiArtifactId;
   uploadId: string | null;
 }
@@ -68,10 +63,7 @@ export const defaultChoices = (): Choices => ({
     mode: "run", durationS: String(TSHARK_DEFAULT_S), uploadId: null,
     filterKind: "quick", preset: "rti_all", port: "", proto: "any", interfaceName: "any",
   },
-  rti: {
-    mode: "run", domain: 12, durationS: String(RTI_DEFAULT_S),
-    artifact: "admin_console", uploadId: null,
-  },
+  rti: { artifact: "admin_console", uploadId: null },
   netshoot: { ports: "22, 443, 6443", dnsNames: "kubernetes.default.svc.cluster.local, axone-log-export-tcp.pm.svc.cluster.local", extraTargets: "" },
 });
 
@@ -110,13 +102,8 @@ export function validateChoices(selected: Set<string>, c: Choices): Record<strin
       errs["tshark.upload"] = "Choose a .pcap or .pcapng capture to import.";
     }
   }
-  if (selected.has("rti")) {
-    if (c.rti.mode === "run") {
-      const e = wholeSeconds(c.rti.durationS, RTI_DURATION);
-      if (e) errs["rti.duration"] = e;
-    } else if (!c.rti.uploadId) {
-      errs["rti.upload"] = `Choose a ${rtiArtifact(c.rti.artifact).accept} file to import.`;
-    }
+  if (selected.has("rti") && !c.rti.uploadId) {
+    errs["rti.upload"] = `Choose a ${rtiArtifact(c.rti.artifact).accept} file to import.`;
   }
   if (selected.has("netshoot")) {
     const ports = splitList(c.netshoot.ports);
@@ -145,11 +132,7 @@ export function buildOptions(selected: Set<string>, c: Choices): Record<string, 
       out.tshark = { mode: "run", duration_s: Number(t.durationS), interface: t.interfaceName, ...filter };
     }
   }
-  if (selected.has("rti")) {
-    const r = c.rti;
-    if (r.mode === "import") out.rti = { mode: "import", artifact: r.artifact, upload_id: r.uploadId };
-    else out.rti = { domain: r.domain, duration_s: Number(r.durationS) };
-  }
+  if (selected.has("rti")) out.rti = { mode: "import", artifact: c.rti.artifact, upload_id: c.rti.uploadId };
   if (selected.has("netshoot")) out.netshoot = {
     ports: splitList(c.netshoot.ports).map(Number), dns_names: splitList(c.netshoot.dnsNames),
     extra_targets: splitList(c.netshoot.extraTargets),
