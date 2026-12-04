@@ -1,31 +1,33 @@
 """
-SCRUM-105: Prometheus TSDB export -- a full copy of the Prometheus database.
+SCRUM-105: Prometheus TSDB export -- a consistent copy of the Prometheus database.
 
-The database cannot be pulled over HTTP (the admin snapshot API is off and
-serves no files) nor from a least-privilege pod (the data PVC is in another
-namespace). It is, however, a directory of immutable blocks on the node's
-disk. So this collector runs ONE short-lived, root pod that:
+The database can't be downloaded over HTTP (the admin API serves no files), and
+it is a directory of blocks on the node's disk. But those blocks are
+world-readable, so this needs NO privileged pod:
 
-  * reads the Prometheus data dir over a read-only hostPath (root, to read
-    files owned by Prometheus's uid),
-  * `tar`s + compresses it, nice/ionice-throttled so a multi-GB write does
-    not starve etcd on this shared disk, and
-  * writes the archive straight onto the backend's own data volume -- the pod
-    mounts the same PVC, so the file lands exactly where the backend already
-    reads run artifacts. Nothing streams through the base64-exec path, which
-    is for small check output only.
+  1. The backend asks Prometheus for a SNAPSHOT over the admin API
+     (POST /api/v1/admin/tsdb/snapshot): a consistent, immutable set of blocks
+     hard-linked under <tsdb.path>/snapshots/<name> (near-zero extra space; the
+     live head is flushed into a block, so there is no wal/chunks_head race).
+  2. A short-lived, NON-root pod (runs as the TSDB's own uid, no capabilities)
+     mounts the snapshots dir, `tar`s the snapshot's blocks (nice/ionice-throttled
+     so a multi-GB read does not starve the shared disk), and writes the archive
+     straight onto the backend's data volume -- an fsGroup lets the non-root
+     process write there. It then DELETES its snapshot; the rw mount is scoped to
+     the snapshots dir, so it can never touch the live data.
 
-The archive is a native, loadable TSDB: extract it and point a Prometheus at
-`prometheus-db` and it queries exactly like the source. It is binary and
-carries raw metric label sets, so it cannot be masked -- packaging (Hudson)
-carries it flagged raw/unmasked, the scanner (Neha) accounts for it.
+The archive is a native, loadable TSDB (blocks only). It is binary and carries
+raw metric label sets, so it cannot be masked -- packaging carries it flagged
+raw/unmasked, the scanner accounts for it.
 
-This is deliberately the one plugin that runs a privileged, host-reading pod;
-every other plugin stays least-privilege. Off unless PROMETHEUS_TSDB_HOSTPATH
-is set (like GRAFANA_BASE_URL gates the Grafana tool).
+Off unless PROMETHEUS_TSDB_HOSTPATH and PROMETHEUS_TSDB_PROMETHEUS_URL are set
+(the latter's Prometheus needs --web.enable-admin-api).
 """
+import json
 import re
 import shlex
+
+import httpx
 
 from app.collectors import k8s
 from app.collectors.base import Collector, CollectorResult, PluginConfigError, PluginError
@@ -52,57 +54,56 @@ def _window_minutes(scope: str) -> int:
     return n * (1440 if unit == "d" else 60)
 
 
-# The export runs in the pod's shell. Every interpolated value is our own
-# config or a validated option (a quoted path, ints, a validated compressor) --
-# never free user input. For a full export the selection is the whole
-# prometheus-db dir; for a window it is the live head (wal, chunks_head) plus
-# the blocks whose sample range falls within the window, so the archive is
-# still a loadable TSDB for that period. The disk guard measures the SELECTION,
-# not the whole database.
+# The export runs in the pod's shell, against a Prometheus SNAPSHOT mounted at
+# /snaps/<name>. A snapshot is a consistent, immutable set of blocks (the live
+# head was flushed into a block when it was taken), so there is no wal/chunks_head
+# to copy and no "file changed as we read it" race -- the archive is a loadable
+# blocks-only TSDB. Every interpolated value is our own config or a validated
+# option (a quoted path, ints, a validated compressor, the snapshot name from the
+# admin API), never free user input. The disk guard measures the SELECTION.
+#
+# The pod runs NON-root (as the TSDB's uid) and self-cleans: after tarring, it
+# deletes its snapshot (hardlinks -- the live blocks are untouched). The rw mount
+# is scoped to the snapshots dir, so it can never touch the live data.
 #
 # A pipe's exit status is only its LAST command's, so `tar | comp` would let a
 # failing tar be masked by a successful compressor and promote a truncated
 # archive to the final name. So tar's own exit is captured via a side file and
-# checked against the compressor's: tar exit 0/1 is success/benign (tar exits 1
-# on the harmless "file changed as we read it" on the live WAL), >=2 is a real
+# checked against the compressor's: tar exit 0/1 is success/benign, >=2 is a real
 # failure; the compressor must exit 0. Only a clean run renames .part to final.
 _EXPORT_SH = r"""
 set -e
-SRC=/src
-DB="$SRC/prometheus-db"
-[ -d "$DB" ] || DB="$SRC"
+SNAP=__SNAP__
+SRC="/snaps/$SNAP"
 OUT=__OUT__
 TMP="$OUT.part"
 WIN=__WIN_MIN__
 mkdir -p "$(dirname "$OUT")"
 rm -f "$TMP" "$TMP.rc"
+[ -d "$SRC" ] || { echo "snapshot $SNAP not found at $SRC" >&2; exit 2; }
+clean() { rm -rf "$SRC" 2>/dev/null || true; }   # drop the snapshot (hardlinks; live data untouched)
 if [ "$WIN" -gt 0 ]; then
-  # Select blocks by the time range of their samples (meta.json maxTime), NOT
-  # by directory mtime -- a block's mtime reflects when it was written or
-  # compacted, not the period it covers, so mtime mis-selects after a restore
-  # or compaction. A block is in-window if it holds any sample at or after the
-  # cutoff (maxTime >= cutoff_ms).
+  # A block is in-window if it holds any sample at or after the cutoff
+  # (meta.json maxTime >= cutoff_ms) -- by sample time, not directory mtime.
   CUTOFF_MS=$(( ( $(date +%s) - WIN * 60 ) * 1000 ))
-  BLOCKS=""
-  for d in "$DB"/[0-9A-Z]*/; do
+  SEL=""
+  for d in "$SRC"/[0-9A-Z]*/; do
     [ -f "${d}meta.json" ] || continue
     MAXT=$(grep -o '"maxTime"[[:space:]]*:[[:space:]]*[0-9]*' "${d}meta.json" | head -1 | grep -o '[0-9][0-9]*$')
     [ -n "$MAXT" ] || continue
-    [ "$MAXT" -ge "$CUTOFF_MS" ] && BLOCKS="$BLOCKS ${d%/}"
+    [ "$MAXT" -ge "$CUTOFF_MS" ] && SEL="$SEL ${d%/}"
   done
-  SEL="$DB/wal $DB/chunks_head $BLOCKS"
 else
-  SEL="$DB"
+  SEL=$(ls -d "$SRC"/[0-9A-Z]* 2>/dev/null)
 fi
+if [ -z "$SEL" ]; then echo "no blocks in the selected window" >&2; clean; exit 7; fi
 NEED=$(du -sck $SEL 2>/dev/null | tail -1 | awk '{print $1}')
 AVAIL=$(df -Pk "$(dirname "$OUT")" | awk 'NR==2{print $4}')
 if [ -z "$NEED" ] || [ "$AVAIL" -lt "$NEED" ]; then
-  echo "disk guard: need ${NEED}KB, only ${AVAIL}KB free on the data volume" >&2
-  exit 3
+  echo "disk guard: need ${NEED}KB, only ${AVAIL}KB free on the data volume" >&2; clean; exit 3
 fi
 if [ "$NEED" -gt __CAP_KB__ ]; then
-  echo "over cap: selection is ${NEED}KB, limit is __CAP_KB__KB" >&2
-  exit 4
+  echo "over cap: selection is ${NEED}KB, limit is __CAP_KB__KB" >&2; clean; exit 4
 fi
 REL=$(for p in $SEL; do printf '%s ' "${p#$SRC/}"; done)
 ION=""
@@ -113,16 +114,11 @@ COMP_RC=$?
 set -e
 TAR_RC=$(cat "$TMP.rc" 2>/dev/null || echo 2)
 rm -f "$TMP.rc"
-if [ "$COMP_RC" -ne 0 ]; then
-  echo "export failed: compressor exited $COMP_RC" >&2
-  exit 5
-fi
-if [ "$TAR_RC" -gt 1 ]; then
-  echo "export failed: tar exited $TAR_RC (read incomplete)" >&2
-  exit 6
-fi
+if [ "$COMP_RC" -ne 0 ]; then echo "export failed: compressor exited $COMP_RC" >&2; clean; exit 5; fi
+if [ "$TAR_RC" -gt 1 ]; then echo "export failed: tar exited $TAR_RC (read incomplete)" >&2; clean; exit 6; fi
 mv "$TMP" "$OUT"
-echo "exported $(du -h "$OUT" 2>/dev/null | cut -f1)"
+clean
+echo "exported $(du -h "$OUT" 2>/dev/null | cut -f1) from snapshot $SNAP"
 """
 
 
@@ -155,6 +151,10 @@ class PrometheusTsdbCollector(Collector):
         if not settings.prometheus_tsdb_hostpath:
             raise PluginConfigError(
                 "Prometheus TSDB export can't run: PROMETHEUS_TSDB_HOSTPATH is not set.")
+        if not settings.prometheus_tsdb_prometheus_url:
+            raise PluginConfigError(
+                "Prometheus TSDB export can't run: PROMETHEUS_TSDB_PROMETHEUS_URL is not set "
+                "(needed to take a snapshot over the admin API).")
         if scope != "full" and not _WINDOW.match(scope):
             raise PluginConfigError(
                 f"prometheus_tsdb scope must be 'full' or a window like '7d' or '24h'; got {scope!r}.")
@@ -165,8 +165,8 @@ class PrometheusTsdbCollector(Collector):
         self.options = {"scope": scope}
 
     def audit_fields(self):
-        # A privileged, host-reading pod that exports an unmasked database is
-        # privacy-relevant: record that it ran, the range, and against what.
+        # Exporting an unmasked database is privacy-relevant: record that it ran,
+        # the range, and against what.
         return {
             "prometheus_tsdb_scope": self.options.get("scope", settings.prometheus_tsdb_scope),
             "prometheus_tsdb_hostpath": settings.prometheus_tsdb_hostpath,
@@ -175,8 +175,34 @@ class PrometheusTsdbCollector(Collector):
     def _make_runner(self):
         return k8s.get_pod_runner()
 
-    def _export_script(self, out_path: str, cap_kb: int, comp_cmd: str, win_min: int) -> str:
+    def _snapshots_hostpath(self) -> str:
+        """Node path to <tsdb.path>/snapshots -- the explicit setting, else derived
+        from the hostpath as <hostpath>/prometheus-db/snapshots (the data layout)."""
+        return (settings.prometheus_tsdb_snapshots_hostpath
+                or settings.prometheus_tsdb_hostpath.rstrip("/") + "/prometheus-db/snapshots")
+
+    def _take_snapshot(self) -> str:
+        """POST the admin snapshot API and return the snapshot's name."""
+        url = settings.prometheus_tsdb_prometheus_url.rstrip("/") + "/api/v1/admin/tsdb/snapshot"
+        try:
+            r = httpx.post(url, timeout=60.0)
+            data = r.json()
+        except (httpx.HTTPError, ValueError):
+            raise PluginError(
+                "prometheus_tsdb: could not reach Prometheus for a snapshot",
+                safe_reason="Could not reach Prometheus to take a snapshot.") from None
+        name = (data.get("data") or {}).get("name") if isinstance(data, dict) else None
+        if r.status_code != 200 or not name:
+            detail = (data.get("error") if isinstance(data, dict) else None) or f"HTTP {r.status_code}"
+            raise PluginError(
+                f"prometheus_tsdb: snapshot not created ({detail})",
+                safe_reason="Prometheus would not take a snapshot "
+                            "(its admin API may be disabled).")
+        return str(name)
+
+    def _export_script(self, out_path: str, cap_kb: int, comp_cmd: str, win_min: int, snap: str) -> str:
         return (_EXPORT_SH
+                .replace("__SNAP__", shlex.quote(snap))
                 .replace("__OUT__", shlex.quote(out_path))
                 .replace("__CAP_KB__", str(cap_kb))
                 .replace("__WIN_MIN__", str(win_min))
@@ -195,6 +221,14 @@ class PrometheusTsdbCollector(Collector):
         cap_kb = settings.prometheus_tsdb_max_output_mb * 1024
         timeout = settings.prometheus_tsdb_timeout_seconds
 
+        # 1) Ask Prometheus for a consistent, immutable snapshot (admin API).
+        snap = self._take_snapshot()
+
+        # 2) A NON-root pod (the TSDB's own uid, no capabilities) tars the
+        # snapshot's blocks into the backend's data volume, then deletes the
+        # snapshot. The rw mount is scoped to the snapshots dir, never the live
+        # blocks. (If the pod never starts, the snapshot is left behind -- rare,
+        # hard-linked so near-zero space, and removable by hand.)
         self._runner = self._make_runner()
         self._pod = k8s.pod_name(self.name, self.job_id)    # set first, so cleanup() finds it
         self._runner.create(
@@ -202,31 +236,31 @@ class PrometheusTsdbCollector(Collector):
             image=settings.prometheus_tsdb_image or settings.netshoot_image,
             command=["sleep", str(timeout + 120)],
             deadline_s=timeout + 180, limits=self.limits,
-            run_as_user=0,
-            # root alone cannot write the archive into the backend-owned (uid
-            # 10001) output dir once ALL caps are dropped; DAC_OVERRIDE lets it
-            # read any source file and write the archive there, nothing more.
-            add_capabilities=("DAC_OVERRIDE",),
+            run_as_user=settings.prometheus_tsdb_tsdb_uid,   # owns the TSDB -> reads + deletes its snapshot, no root/caps
+            fs_group=settings.prometheus_tsdb_output_gid,    # lets the non-root process write the archive to the data PVC
             extra_volumes=(
-                {"name": "tsdb-src", "hostPath": {
-                    "path": settings.prometheus_tsdb_hostpath, "type": "Directory"}},
+                {"name": "snaps", "hostPath": {
+                    "path": self._snapshots_hostpath(), "type": "Directory"}},
                 {"name": "tsdb-out", "persistentVolumeClaim": {
                     "claimName": settings.prometheus_tsdb_data_pvc}},
             ),
             extra_mounts=(
-                {"name": "tsdb-src", "mountPath": "/src", "readOnly": True},
+                # rw, but scoped to the snapshots dir -- never the live blocks.
+                {"name": "snaps", "mountPath": "/snaps"},
                 {"name": "tsdb-out", "mountPath": settings.prometheus_tsdb_data_mount},
             ),
         )
         self._runner.wait_running(self._pod, settings.tool_pod_start_timeout_seconds)
 
-        script = self._export_script(str(artifact), cap_kb, comp_cmd, win_min)
+        script = self._export_script(str(artifact), cap_kb, comp_cmd, win_min, snap)
         res = self._runner.exec(self._pod, ["sh", "-c", script], timeout)
         if res.exit_code != 0:
-            reason = {3: "The Prometheus data volume did not have room for the export.",
+            reason = {2: "The Prometheus snapshot could not be found.",
+                      3: "The Prometheus data volume did not have room for the export.",
                       4: "The Prometheus database is larger than the configured export limit.",
                       5: "The Prometheus export could not be compressed.",
-                      6: "The Prometheus database could not be read in full."}.get(
+                      6: "The Prometheus database could not be read in full.",
+                      7: "No Prometheus data fell within the selected time window."}.get(
                           res.exit_code, "Could not export the Prometheus database.")
             raise PluginError(
                 f"prometheus_tsdb export failed (exit {res.exit_code}): {res.stderr[-500:]}",

@@ -1,8 +1,9 @@
 """
 SCRUM-105: the Prometheus TSDB export collector. The cluster, the pod and the
 `tar`/compress inside it are faked -- the FakeRunner's exec() writes a small
-stand-in file where the real pod would write the archive onto the data volume.
-No real Prometheus, node or kubectl is touched.
+stand-in file where the real pod would write the archive onto the data volume,
+and the Prometheus snapshot admin API is mocked. No real Prometheus, node or
+kubectl is touched.
 """
 import pytest
 
@@ -18,10 +19,36 @@ HOSTPATH = "/opt/local-path-provisioner/pvc-abc_compute_prometheus-db-0"
 @pytest.fixture
 def enabled(monkeypatch):
     monkeypatch.setattr(settings, "prometheus_tsdb_hostpath", HOSTPATH)
+    monkeypatch.setattr(settings, "prometheus_tsdb_prometheus_url", "http://prom.compute:9090")
+    monkeypatch.setattr(settings, "prometheus_tsdb_snapshots_hostpath", "")   # derive from hostpath
+    monkeypatch.setattr(settings, "prometheus_tsdb_tsdb_uid", 1000)
+    monkeypatch.setattr(settings, "prometheus_tsdb_output_gid", 10001)
     monkeypatch.setattr(settings, "prometheus_tsdb_scope", "full")
     monkeypatch.setattr(settings, "prometheus_tsdb_compressor", "zstd")
     monkeypatch.setattr(settings, "prometheus_tsdb_data_pvc", "portrait-iq-data")
     monkeypatch.setattr(settings, "prometheus_tsdb_data_mount", "/data")
+
+
+class FakeResp:
+    def __init__(self, status=200, body=None):
+        self.status_code = status
+        self._body = body if body is not None else {"status": "success", "data": {"name": "SNAP-1"}}
+
+    def json(self):
+        return self._body
+
+
+@pytest.fixture(autouse=True)
+def fake_snapshot(monkeypatch):
+    """Mock the admin snapshot POST so run() gets a snapshot name without HTTP."""
+    posts = []
+
+    def _post(url, *a, **k):
+        posts.append(url)
+        return FakeResp()
+
+    monkeypatch.setattr("app.collectors.prometheus_tsdb.httpx.post", _post)
+    return posts
 
 
 class FakeRunner:
@@ -61,6 +88,13 @@ def configured(tmp_path, monkeypatch, runner, **options) -> PrometheusTsdbCollec
 def test_off_unless_hostpath_set(monkeypatch):
     monkeypatch.setattr(settings, "prometheus_tsdb_hostpath", "")
     with pytest.raises(PluginConfigError, match="PROMETHEUS_TSDB_HOSTPATH is not set"):
+        PrometheusTsdbCollector(LIMITS).configure({})
+
+
+def test_off_unless_prometheus_url_set(monkeypatch):
+    monkeypatch.setattr(settings, "prometheus_tsdb_hostpath", HOSTPATH)
+    monkeypatch.setattr(settings, "prometheus_tsdb_prometheus_url", "")
+    with pytest.raises(PluginConfigError, match="PROMETHEUS_TSDB_PROMETHEUS_URL is not set"):
         PrometheusTsdbCollector(LIMITS).configure({})
 
 
@@ -114,6 +148,24 @@ def test_exports_and_returns_a_native_archive(tmp_path, monkeypatch, enabled):
     assert any("unmasked" in w for w in result.warnings)
 
 
+def test_takes_a_snapshot_before_exporting(tmp_path, monkeypatch, enabled, fake_snapshot):
+    artifact = tmp_path / "prometheus_tsdb.tar.zst"
+    runner = FakeRunner(write_to=artifact)
+    configured(tmp_path, monkeypatch, runner).run("192.0.2.3")
+    assert fake_snapshot == ["http://prom.compute:9090/api/v1/admin/tsdb/snapshot"]
+
+
+def test_snapshot_refusal_is_a_safe_error(tmp_path, monkeypatch, enabled):
+    # Admin API disabled -> non-200 with an error body; the run fails safely.
+    monkeypatch.setattr("app.collectors.prometheus_tsdb.httpx.post",
+                        lambda *a, **k: FakeResp(status=500, body={"status": "error", "error": "admin APIs disabled"}))
+    runner = FakeRunner()
+    with pytest.raises(PluginError) as ei:
+        configured(tmp_path, monkeypatch, runner).run("192.0.2.3")
+    assert "would not take a snapshot" in (ei.value.safe_reason or "")
+    assert runner.created == []          # no pod started if the snapshot failed
+
+
 def test_window_scope_in_summary(tmp_path, monkeypatch, enabled):
     artifact = tmp_path / "prometheus_tsdb.tar.zst"
     runner = FakeRunner(write_to=artifact)
@@ -121,19 +173,21 @@ def test_window_scope_in_summary(tmp_path, monkeypatch, enabled):
     assert "last 7d" in result.summary
 
 
-def test_pod_is_root_with_dac_override_hostpath_read_and_pvc_write(tmp_path, monkeypatch, enabled):
+def test_pod_is_nonroot_with_scoped_snapshot_mount_and_pvc_write(tmp_path, monkeypatch, enabled):
     artifact = tmp_path / "prometheus_tsdb.tar.zst"
     runner = FakeRunner(write_to=artifact)
     configured(tmp_path, monkeypatch, runner).run("192.0.2.3")
 
     kw = runner.created[0]
-    assert kw["run_as_user"] == 0
-    assert kw["add_capabilities"] == ("DAC_OVERRIDE",)    # write into the backend-owned dir
+    assert kw["run_as_user"] == 1000 and kw["run_as_user"] != 0      # non-root (the TSDB's uid)
+    assert "add_capabilities" not in kw                              # no DAC_OVERRIDE, no caps
+    assert kw["fs_group"] == 10001                                   # so non-root can write the archive to the PVC
     vols = {v["name"]: v for v in kw["extra_volumes"]}
-    assert vols["tsdb-src"]["hostPath"]["path"] == HOSTPATH
+    assert vols["snaps"]["hostPath"]["path"] == HOSTPATH + "/prometheus-db/snapshots"
     assert vols["tsdb-out"]["persistentVolumeClaim"]["claimName"] == "portrait-iq-data"
     mounts = {m["name"]: m for m in kw["extra_mounts"]}
-    assert mounts["tsdb-src"]["mountPath"] == "/src" and mounts["tsdb-src"]["readOnly"] is True
+    assert mounts["snaps"]["mountPath"] == "/snaps"
+    assert mounts["snaps"].get("readOnly") is not True               # rw, but scoped to the snapshots dir
     assert mounts["tsdb-out"]["mountPath"] == "/data"
 
 
@@ -145,10 +199,12 @@ def test_full_export_script(tmp_path, monkeypatch, enabled):
     argv = runner.execs[0]
     assert argv[0] == "sh" and argv[1] == "-c"
     script = argv[2]
-    assert "WIN=0" in script                                      # full: no window
-    assert 'SEL="$DB"' in script
-    assert "ionice -c3" in script and "nice -n 19" in script      # throttled for etcd
+    assert "SNAP=" in script and 'SRC="/snaps/$SNAP"' in script    # tar the snapshot, not the live dir
+    assert "WIN=0" in script                                        # full: no window
+    assert 'ls -d "$SRC"/[0-9A-Z]*' in script                      # full: all blocks
+    assert "ionice -c3" in script and "nice -n 19" in script       # throttled for etcd
     assert "zstd -T0 -3 -q" in script and "disk guard" in script and "over cap" in script
+    assert 'rm -rf "$SRC"' in script                               # self-clean the snapshot
     assert str(artifact) in script
 
 
@@ -158,14 +214,16 @@ def test_windowed_export_selects_blocks_by_sample_time_not_mtime(tmp_path, monke
     configured(tmp_path, monkeypatch, runner, scope="7d").run("192.0.2.3")
 
     script = runner.execs[0][2]
-    assert "WIN=10080" in script                                  # 7 * 1440 minutes
+    assert "WIN=10080" in script                                    # 7 * 1440 minutes
     # Blocks are chosen by their data's time range (meta.json maxTime vs a
     # cutoff), NOT by directory mtime -- `-mmin` would mis-select on restore.
     assert "-mmin" not in script
     assert "CUTOFF_MS=$(( ( $(date +%s) - WIN * 60 ) * 1000 ))" in script
     assert '"maxTime"' in script and 'meta.json' in script
     assert "$MAXT" in script and "$CUTOFF_MS" in script
-    assert 'SEL="$DB/wal $DB/chunks_head $BLOCKS"' in script
+    # A snapshot has no live head, so there is no wal/chunks_head to copy.
+    assert "chunks_head" not in script and "$DB/wal" not in script
+    assert 'SEL="$SEL ${d%/}"' in script
 
 
 def test_export_script_does_not_mask_a_failed_tar(tmp_path, monkeypatch, enabled):
@@ -176,8 +234,6 @@ def test_export_script_does_not_mask_a_failed_tar(tmp_path, monkeypatch, enabled
     configured(tmp_path, monkeypatch, runner).run("192.0.2.3")
 
     script = runner.execs[0][2]
-    # tar's exit is captured to a side file and checked alongside the compressor;
-    # only a clean run reaches the `mv` that promotes .part to the final name.
     assert 'echo $? > "$TMP.rc"' in script
     assert "COMP_RC=$?" in script and "TAR_RC=" in script
     assert '[ "$COMP_RC" -ne 0 ]' in script          # compressor must succeed
@@ -223,13 +279,18 @@ def test_compressor_failure_is_a_safe_error(tmp_path, monkeypatch, enabled):
 
 
 def test_incomplete_read_failure_is_a_safe_error(tmp_path, monkeypatch, enabled):
-    # tar exited >=2 (a real read failure, not the benign WAL warning): the
-    # archive is never promoted and the run fails with a safe reason.
     runner = FakeRunner(exit_code=6, stderr="export failed: tar exited 2 (read incomplete)")
     with pytest.raises(PluginError) as ei:
         configured(tmp_path, monkeypatch, runner).run("192.0.2.3")
     assert "could not be read in full" in (ei.value.safe_reason or "")
     assert not (tmp_path / "prometheus_tsdb.tar.zst").exists()
+
+
+def test_empty_window_is_a_safe_error(tmp_path, monkeypatch, enabled):
+    runner = FakeRunner(exit_code=7, stderr="no blocks in the selected window")
+    with pytest.raises(PluginError) as ei:
+        configured(tmp_path, monkeypatch, runner, scope="1h").run("192.0.2.3")
+    assert "within the selected time window" in (ei.value.safe_reason or "")
 
 
 def test_zero_exit_but_no_file_fails(tmp_path, monkeypatch, enabled):

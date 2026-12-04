@@ -220,6 +220,21 @@ class Settings(BaseSettings):
     prometheus_tsdb_max_output_mb: int = 30000
     # tar + compress of a multi-GB TSDB can take many minutes.
     prometheus_tsdb_timeout_seconds: int = 3600
+    # The export now works from a Prometheus SNAPSHOT (consistent, immutable) via
+    # the admin API, so the tool pod is NON-privileged: it reads the snapshot's
+    # world-readable blocks (owner uid below) and self-cleans. These enable it:
+    #   prometheus_url            -- in-cluster Prometheus, for POST .../admin/tsdb/snapshot
+    #                                (needs --web.enable-admin-api on that Prometheus).
+    #   snapshots_hostpath        -- node path to <tsdb.path>/snapshots; empty derives it
+    #                                from the hostpath as <hostpath>/prometheus-db/snapshots.
+    #   tsdb_uid                  -- uid that owns the TSDB files (Prometheus's user); the
+    #                                tool pod runs as this, so it can read + delete its snapshot.
+    #   output_gid                -- the backend's fsGroup; the tool pod uses it so a non-root
+    #                                process can still write the archive to the data PVC.
+    prometheus_tsdb_prometheus_url: str = ""
+    prometheus_tsdb_snapshots_hostpath: str = ""
+    prometheus_tsdb_tsdb_uid: int = 1000
+    prometheus_tsdb_output_gid: int = 10001
 
     class Config:
         env_file = ".env"
