@@ -189,10 +189,13 @@ ship:  ## Build and save the backend + web images, then copy and import them on 
 
 # Export GE's RTI tools image (~10 GB) onto the node's downloads dir, so the web
 # pod serves it at /downloads/rti-tools.tar for field engineers (SCRUM-123). The
-# image must already be in the node's container runtime. Re-run when it changes.
+# image must already be in the node's container runtime under RTI_IMAGE's exact
+# ref (check with `k3s ctr images ls`); re-run when it changes. The remote
+# command is wrapped in single quotes so it survives SSH re-parsing as one
+# `sh -c` argument -- otherwise `sudo -i sh -c "a && b"` splits and only `a` runs.
 rti-tools-image:
 	$(call require,RTI_IMAGE)
-	$(SSH) -t $(NODE) $(REMOTE_SUDO) sh -c "mkdir -p $(RTI_TOOLS_PATH) && echo 'exporting $(RTI_IMAGE) -> $(RTI_TOOLS_PATH)/rti-tools.tar (large, be patient)...' && $(CTR_EXPORT) $(RTI_TOOLS_PATH)/rti-tools.tar $(RTI_IMAGE) && ls -lh $(RTI_TOOLS_PATH)/rti-tools.tar"
+	$(SSH) -t $(NODE) $(REMOTE_SUDO) sh -c "'mkdir -p $(RTI_TOOLS_PATH) && echo exporting $(RTI_IMAGE) to $(RTI_TOOLS_PATH)/rti-tools.tar, large, please wait... && $(CTR_EXPORT) $(RTI_TOOLS_PATH)/rti-tools.tar $(RTI_IMAGE) && ls -lh $(RTI_TOOLS_PATH)/rti-tools.tar'"
 
 # --- Lab ------------------------------------------------------------------
 
