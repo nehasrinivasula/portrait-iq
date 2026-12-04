@@ -109,4 +109,19 @@ describe("RTI export guide (SCRUM-123)", () => {
     expect(text).toMatch(/\.ser/);
     expect(text).not.toMatch(/docker|start-rti-tools|\/home\/developer/i);   // no container setup
   });
+
+  it("generates a ready-made QoS config with domains + WAN ports pre-filled", async () => {
+    const { buildQosXml } = await import("./RtiExportGuide");
+    const xml = buildQosXml("10.0.0.9");
+    // Every domain wired to the right WAN NodePort and profile.
+    expect(xml).toContain("udpv4_wan://10.0.0.9:32007");   // domain 7
+    expect(xml).toContain("udpv4_wan://10.0.0.9:32013");   // domain 12
+    expect(xml).toContain("udpv4_wan://10.0.0.9:32015");   // domain 13
+    expect(xml).toContain("umfwan_server_logger_qos");
+    expect(xml).toContain("umfwan_server_sourcepod_qos");
+    expect(xml).toContain("umfwan_server_viewpod_qos");
+    expect(xml).not.toContain("ROUTER_HOST");              // host was supplied
+    // Blank host leaves a clearly-marked placeholder instead.
+    expect(buildQosXml("")).toContain("udpv4_wan://ROUTER_HOST:32013");
+  });
 });
