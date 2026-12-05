@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildOptions, defaultChoices, validateChoices, validateTargetIp } from "./options";
 
 describe("validateTargetIp", () => {
@@ -114,5 +114,41 @@ describe("RTI export guide (SCRUM-123)", () => {
     expect(xml).not.toContain("ROUTER_HOST");              // host was supplied
     // Blank host leaves a clearly-marked placeholder instead.
     expect(buildQosXml("")).toContain("udpv4_wan://ROUTER_HOST:32013");
+  });
+});
+
+describe("RTI tools image link", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const reply = (status: number, body: unknown, type = "application/json") =>
+    new Response(JSON.stringify(body), { status, headers: { "content-type": type } });
+
+  it("uses the ticket link when the server issues one", async () => {
+    const { resolveImageUrl } = await import("./RtiExportGuide");
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${url}`);
+      return url.startsWith("/api/") ? reply(200, { url: "/downloads/rti-tools.tar?t=abc" })
+                                     : new Response(null, { status: 200, headers: { "content-type": "application/x-tar" } });
+    }));
+    expect(await resolveImageUrl()).toBe("/downloads/rti-tools.tar?t=abc");
+    expect(calls).toEqual(["POST /api/downloads/rti-tools/ticket", "HEAD /downloads/rti-tools.tar?t=abc"]);
+  });
+
+  it("falls back to the plain URL where there is no ticket endpoint", async () => {
+    const { resolveImageUrl } = await import("./RtiExportGuide");
+    vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+      url.startsWith("/api/") ? reply(404, { detail: "Not Found" })
+                              : new Response(null, { status: 200, headers: { "content-type": "application/x-tar" } })));
+    expect(await resolveImageUrl()).toBe("/downloads/rti-tools.tar");
+  });
+
+  it("reports the image as missing when the server answers with a page or a 404", async () => {
+    const { resolveImageUrl } = await import("./RtiExportGuide");
+    for (const head of [new Response("<html>", { status: 200, headers: { "content-type": "text/html" } }),
+                        new Response(null, { status: 404 })]) {
+      vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+        url.startsWith("/api/") ? reply(200, { url: "/downloads/rti-tools.tar?t=abc" }) : head.clone()));
+      expect(await resolveImageUrl()).toBeNull();
+    }
   });
 });

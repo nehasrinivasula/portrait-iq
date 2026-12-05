@@ -12,7 +12,8 @@
  * engineer does not hand-write it. Menu names checked against Admin Console and
  * Monitor 6.1.2 on the lab bench, 2026-11-24.
  */
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { ApiError, apiFetch } from "../../api";
 
 export interface GuideStep {
   /** Download panel shown under this step (setup steps only). */
@@ -167,19 +168,57 @@ export const RTI_GUIDE_NOTES: string[] = [
 
 const IMAGE_URL = "/downloads/rti-tools.tar";
 
-/** Whether the tools image is really being served. A site without it answers
- * this URL with the app's own page (or a 404), so the link is shown only when
- * the answer is a file, never as a download that cannot work. */
-export function useImageAvailable(): boolean | null {
-  const [ok, setOk] = useState<boolean | null>(null);
-  useEffect(() => {
-    let live = true;
-    fetch(IMAGE_URL, { method: "HEAD" })
-      .then((r) => { if (live) setOk(r.ok && !(r.headers.get("content-type") ?? "").includes("text/html")); })
-      .catch(() => { if (live) setOk(false); });
-    return () => { live = false; };
-  }, []);
-  return ok;
+/** A download URL for the tools image. Where the web server protects the image it
+ * gives the signed-in app a short-lived ticket link; a site without that
+ * endpoint (404) serves the plain URL. Null means the file is not being served
+ * (a missing file answers 404, or with the app's own page), so the button never
+ * starts a download that cannot work. */
+export async function resolveImageUrl(): Promise<string | null> {
+  let url = IMAGE_URL;
+  try {
+    url = (await apiFetch<{ url: string }>("/api/downloads/rti-tools/ticket", { method: "POST" })).url;
+  } catch (e) {
+    if (!(e instanceof ApiError && e.status === 404)) throw e;
+  }
+  const head = await fetch(url, { method: "HEAD" });
+  const served = head.ok && !(head.headers.get("content-type") ?? "").includes("text/html");
+  return served ? url : null;
+}
+
+function ImageDownload() {
+  const [state, setState] = useState<"idle" | "checking" | "missing" | "error">("idle");
+  const start = async () => {
+    setState("checking");
+    try {
+      const url = await resolveImageUrl();
+      if (!url) { setState("missing"); return; }
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "rti-tools.tar";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setState("idle");
+    } catch {
+      setState("error");
+    }
+  };
+  return (
+    <div className="guide-config">
+      <button type="button" className="btn" onClick={start} disabled={state === "checking"}>
+        {state === "checking" ? "Checking…" : "Download RTI tools image (~10 GB)"}
+      </button>
+      {state === "missing" && (
+        <p className="muted" role="status">
+          The RTI tools image is not available from this system yet. Ask your GE contact for the{" "}
+          <code>rti-tools.tar</code> file, then continue with the steps above.
+        </p>
+      )}
+      {state === "error" && (
+        <p className="error-text" role="alert">Could not start the download. Check that you are still signed in and try again.</p>
+      )}
+    </div>
+  );
 }
 
 /** Text with `backticked` names shown as code. */
@@ -211,7 +250,6 @@ function Shot({ file, alt }: { file: string; alt: string }) {
 }
 
 export default function RtiExportGuide() {
-  const imageAvailable = useImageAvailable();
   const [routerHost, setRouterHost] = useState("");
   // Default: the tools are already running, so start at the export. The link at
   // the top adds the two setup steps in front for someone who has no RTI tools.
@@ -263,18 +301,7 @@ export default function RtiExportGuide() {
           ))}
         </ol>
 
-        {step.extra === "image" && (
-          <div className="guide-config">
-            {imageAvailable === false ? (
-              <p className="muted" role="status">
-                The RTI tools image is not available from this system yet. Ask your GE contact for the
-                <code>rti-tools.tar</code> file, then continue with the steps above.
-              </p>
-            ) : (
-              <a className="btn" href={IMAGE_URL} download aria-disabled={imageAvailable === null}>Download RTI tools image (~10 GB)</a>
-            )}
-          </div>
-        )}
+        {step.extra === "image" && <ImageDownload />}
         {step.extra === "config" && (
           <div className="guide-config">
             <label className="guide-host">
