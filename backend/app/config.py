@@ -205,9 +205,6 @@ class Settings(BaseSettings):
     # (job_output_dir must live under this mount).
     prometheus_tsdb_data_pvc: str = "portrait-iq-data"
     prometheus_tsdb_data_mount: str = "/data"
-    # "full" exports the whole database; a duration like "7d" is reserved for
-    # a future windowed export and is rejected until implemented.
-    prometheus_tsdb_scope: str = "full"
     # Compressor run inside the tool pod; must exist in the image. gzip ships
     # in the netshoot image; zstd does not, so it's the reliable default (the
     # TSDB is already compressed, so the ratio difference is small anyway).

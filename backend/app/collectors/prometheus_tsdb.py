@@ -40,20 +40,6 @@ _COMPRESSORS = {
     "gzip": ("gz", "gzip -{level} -c"),
 }
 
-# A scope is "full" (the whole database) or a window like "7d" / "24h": the
-# blocks within that window plus the live head, still a loadable native TSDB.
-_WINDOW = re.compile(r"^(\d+)([dh])$")
-
-
-def _window_minutes(scope: str) -> int:
-    """0 for a full export, otherwise the window size in minutes."""
-    m = _WINDOW.match(scope)
-    if not m:
-        return 0
-    n, unit = int(m.group(1)), m.group(2)
-    return n * (1440 if unit == "d" else 60)
-
-
 # The export runs in the pod's shell, against a Prometheus SNAPSHOT mounted at
 # /snaps/<name>. A snapshot is a consistent, immutable set of blocks (the live
 # head was flushed into a block when it was taken), so there is no wal/chunks_head
@@ -77,26 +63,12 @@ SNAP=__SNAP__
 SRC="/snaps/$SNAP"
 OUT=__OUT__
 TMP="$OUT.part"
-WIN=__WIN_MIN__
 mkdir -p "$(dirname "$OUT")"
 rm -f "$TMP" "$TMP.rc"
 [ -d "$SRC" ] || { echo "snapshot $SNAP not found at $SRC" >&2; exit 2; }
 clean() { rm -rf "$SRC" 2>/dev/null || true; }   # drop the snapshot (hardlinks; live data untouched)
-if [ "$WIN" -gt 0 ]; then
-  # A block is in-window if it holds any sample at or after the cutoff
-  # (meta.json maxTime >= cutoff_ms) -- by sample time, not directory mtime.
-  CUTOFF_MS=$(( ( $(date +%s) - WIN * 60 ) * 1000 ))
-  SEL=""
-  for d in "$SRC"/[0-9A-Z]*/; do
-    [ -f "${d}meta.json" ] || continue
-    MAXT=$(grep -o '"maxTime"[[:space:]]*:[[:space:]]*[0-9]*' "${d}meta.json" | head -1 | grep -o '[0-9][0-9]*$')
-    [ -n "$MAXT" ] || continue
-    [ "$MAXT" -ge "$CUTOFF_MS" ] && SEL="$SEL ${d%/}"
-  done
-else
-  SEL=$(ls -d "$SRC"/[0-9A-Z]* 2>/dev/null)
-fi
-if [ -z "$SEL" ]; then echo "no blocks in the selected window" >&2; clean; exit 7; fi
+SEL=$(ls -d "$SRC"/[0-9A-Z]* 2>/dev/null)
+if [ -z "$SEL" ]; then echo "snapshot has no blocks" >&2; clean; exit 7; fi
 NEED=$(du -sck $SEL 2>/dev/null | tail -1 | awk '{print $1}')
 AVAIL=$(df -Pk "$(dirname "$OUT")" | awk 'NR==2{print $4}')
 if [ -z "$NEED" ] || [ "$AVAIL" -lt "$NEED" ]; then
@@ -143,11 +115,9 @@ class PrometheusTsdbCollector(Collector):
         self._pod: str | None = None
 
     def configure(self, options):
-        # The engineer picks the range per run (UI); the setting is the default.
-        opts = dict(options or {})
-        scope = str(opts.pop("scope", settings.prometheus_tsdb_scope))
-        if opts:
-            raise PluginConfigError(f"{self.name} got unexpected options: {sorted(opts)}")
+        # Always the whole database: there are no per-run options.
+        if options:
+            raise PluginConfigError(f"{self.name} takes no options; got {sorted(options)}")
         if not settings.prometheus_tsdb_hostpath:
             raise PluginConfigError(
                 "Prometheus TSDB export can't run: PROMETHEUS_TSDB_HOSTPATH is not set.")
@@ -155,20 +125,16 @@ class PrometheusTsdbCollector(Collector):
             raise PluginConfigError(
                 "Prometheus TSDB export can't run: PROMETHEUS_TSDB_PROMETHEUS_URL is not set "
                 "(needed to take a snapshot over the admin API).")
-        if scope != "full" and not _WINDOW.match(scope):
-            raise PluginConfigError(
-                f"prometheus_tsdb scope must be 'full' or a window like '7d' or '24h'; got {scope!r}.")
         if settings.prometheus_tsdb_compressor not in _COMPRESSORS:
             raise PluginConfigError(
                 f"prometheus_tsdb compressor must be one of {sorted(_COMPRESSORS)}; "
                 f"got {settings.prometheus_tsdb_compressor!r}.")
-        self.options = {"scope": scope}
+        self.options = {}
 
     def audit_fields(self):
         # Exporting an unmasked database is privacy-relevant: record that it ran,
-        # the range, and against what.
+        # and against what.
         return {
-            "prometheus_tsdb_scope": self.options.get("scope", settings.prometheus_tsdb_scope),
             "prometheus_tsdb_hostpath": settings.prometheus_tsdb_hostpath,
         }
 
@@ -200,12 +166,11 @@ class PrometheusTsdbCollector(Collector):
                             "(its admin API may be disabled).")
         return str(name)
 
-    def _export_script(self, out_path: str, cap_kb: int, comp_cmd: str, win_min: int, snap: str) -> str:
+    def _export_script(self, out_path: str, cap_kb: int, comp_cmd: str, snap: str) -> str:
         return (_EXPORT_SH
                 .replace("__SNAP__", shlex.quote(snap))
                 .replace("__OUT__", shlex.quote(out_path))
                 .replace("__CAP_KB__", str(cap_kb))
-                .replace("__WIN_MIN__", str(win_min))
                 .replace("__COMP__", comp_cmd))
 
     def run(self, target_ip: str) -> CollectorResult:
@@ -213,8 +178,6 @@ class PrometheusTsdbCollector(Collector):
         if self._pod:                      # run() again after a partial failure: start clean
             self.cleanup()
 
-        scope = self.options["scope"]
-        win_min = _window_minutes(scope)
         ext, comp_tmpl = _COMPRESSORS[settings.prometheus_tsdb_compressor]
         comp_cmd = comp_tmpl.format(level=settings.prometheus_tsdb_level)
         artifact = out_dir / f"prometheus_tsdb.tar.{ext}"
@@ -258,7 +221,7 @@ class PrometheusTsdbCollector(Collector):
         )
         self._runner.wait_running(self._pod, settings.tool_pod_start_timeout_seconds)
 
-        script = self._export_script(str(artifact), cap_kb, comp_cmd, win_min, snap)
+        script = self._export_script(str(artifact), cap_kb, comp_cmd, snap)
         res = self._runner.exec(self._pod, ["sh", "-c", script], timeout)
         if res.exit_code != 0:
             reason = {2: "The Prometheus snapshot could not be found.",
@@ -266,7 +229,7 @@ class PrometheusTsdbCollector(Collector):
                       4: "The Prometheus database is larger than the configured export limit.",
                       5: "The Prometheus export could not be compressed.",
                       6: "The Prometheus database could not be read in full.",
-                      7: "No Prometheus data fell within the selected time window."}.get(
+                      7: "The Prometheus snapshot contained no data."}.get(
                           res.exit_code, "Could not export the Prometheus database.")
             raise PluginError(
                 f"prometheus_tsdb export failed (exit {res.exit_code}): {res.stderr[-500:]}",
@@ -278,11 +241,10 @@ class PrometheusTsdbCollector(Collector):
                 f"prometheus_tsdb produced no archive at {artifact}",
                 safe_reason="The Prometheus export produced no file.")
         size = artifact.stat().st_size
-        span = "full database" if scope == "full" else f"last {scope}"
         return CollectorResult(
             tool=self.name,
             artifact_paths=[str(artifact)],
-            summary=f"Prometheus TSDB exported ({span}): {_human(size)} "
+            summary=f"Prometheus TSDB exported (full database): {_human(size)} "
                     f"({settings.prometheus_tsdb_compressor}).",
             warnings=["Database export: binary and unmasked -- it carries raw metric "
                       "label sets, so it is exported as-is, not PHI/PII-masked."],

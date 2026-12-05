@@ -9,7 +9,7 @@ import pytest
 
 from app.collectors import k8s
 from app.collectors.base import PluginConfigError, PluginError, ResourceLimits
-from app.collectors.prometheus_tsdb import PrometheusTsdbCollector, _window_minutes
+from app.collectors.prometheus_tsdb import PrometheusTsdbCollector
 from app.config import settings
 
 LIMITS = ResourceLimits(cpu_pct=50, mem_mb=1024, max_output_mb=30000)
@@ -23,7 +23,6 @@ def enabled(monkeypatch):
     monkeypatch.setattr(settings, "prometheus_tsdb_snapshots_hostpath", "")   # derive from hostpath
     monkeypatch.setattr(settings, "prometheus_tsdb_tsdb_uid", 1000)
     monkeypatch.setattr(settings, "prometheus_tsdb_output_gid", 10001)
-    monkeypatch.setattr(settings, "prometheus_tsdb_scope", "full")
     monkeypatch.setattr(settings, "prometheus_tsdb_compressor", "zstd")
     monkeypatch.setattr(settings, "prometheus_tsdb_data_pvc", "portrait-iq-data")
     monkeypatch.setattr(settings, "prometheus_tsdb_data_mount", "/data")
@@ -98,34 +97,13 @@ def test_off_unless_prometheus_url_set(monkeypatch):
         PrometheusTsdbCollector(LIMITS).configure({})
 
 
-def test_rejects_unknown_option(enabled):
-    with pytest.raises(PluginConfigError, match="unexpected options"):
-        PrometheusTsdbCollector(LIMITS).configure({"window": "7d"})
-
-
-def test_scope_defaults_to_the_setting(enabled):
+def test_takes_no_options_the_whole_database_is_always_exported(enabled):
     c = PrometheusTsdbCollector(LIMITS)
     c.configure({})
-    assert c.options == {"scope": "full"}
-
-
-@pytest.mark.parametrize("scope", ["full", "7d", "30d", "24h", "1h"])
-def test_accepts_full_and_window_scopes(enabled, scope):
-    c = PrometheusTsdbCollector(LIMITS)
-    c.configure({"scope": scope})
-    assert c.options["scope"] == scope
-
-
-@pytest.mark.parametrize("scope", ["week", "7", "7m", "-3d", "0x", "full "])
-def test_rejects_bad_scope(enabled, scope):
-    with pytest.raises(PluginConfigError, match="must be 'full' or a window"):
-        PrometheusTsdbCollector(LIMITS).configure({"scope": scope})
-
-
-def test_window_minutes():
-    assert _window_minutes("full") == 0
-    assert _window_minutes("7d") == 7 * 1440
-    assert _window_minutes("24h") == 24 * 60
+    assert c.options == {}
+    for bad in ({"scope": "7d"}, {"scope": "full"}, {"window": "7d"}):
+        with pytest.raises(PluginConfigError, match="takes no options"):
+            PrometheusTsdbCollector(LIMITS).configure(bad)
 
 
 def test_rejects_bad_compressor(enabled, monkeypatch):
@@ -166,11 +144,11 @@ def test_snapshot_refusal_is_a_safe_error(tmp_path, monkeypatch, enabled):
     assert runner.created == []          # no pod started if the snapshot failed
 
 
-def test_window_scope_in_summary(tmp_path, monkeypatch, enabled):
+def test_summary_says_full_database(tmp_path, monkeypatch, enabled):
     artifact = tmp_path / "prometheus_tsdb.tar.zst"
     runner = FakeRunner(write_to=artifact)
-    result = configured(tmp_path, monkeypatch, runner, scope="7d").run("192.0.2.3")
-    assert "last 7d" in result.summary
+    result = configured(tmp_path, monkeypatch, runner).run("192.0.2.3")
+    assert "full database" in result.summary
 
 
 def test_pod_is_nonroot_with_scoped_snapshot_mount_and_pvc_write(tmp_path, monkeypatch, enabled):
@@ -200,30 +178,21 @@ def test_full_export_script(tmp_path, monkeypatch, enabled):
     assert argv[0] == "sh" and argv[1] == "-c"
     script = argv[2]
     assert "SNAP=" in script and 'SRC="/snaps/$SNAP"' in script    # tar the snapshot, not the live dir
-    assert "WIN=0" in script                                        # full: no window
-    assert 'ls -d "$SRC"/[0-9A-Z]*' in script                      # full: all blocks
+    assert 'ls -d "$SRC"/[0-9A-Z]*' in script                      # every block in the snapshot
+    assert "WIN" not in script and "CUTOFF" not in script           # no time window
     assert "ionice -c3" in script and "nice -n 19" in script       # throttled for etcd
     assert "zstd -T0 -3 -q" in script and "disk guard" in script and "over cap" in script
     assert 'rm -rf "$SRC"' in script                               # self-clean the snapshot
     assert str(artifact) in script
 
 
-def test_windowed_export_selects_blocks_by_sample_time_not_mtime(tmp_path, monkeypatch, enabled):
+def test_snapshot_has_no_live_head_to_copy(tmp_path, monkeypatch, enabled):
     artifact = tmp_path / "prometheus_tsdb.tar.zst"
     runner = FakeRunner(write_to=artifact)
-    configured(tmp_path, monkeypatch, runner, scope="7d").run("192.0.2.3")
-
+    configured(tmp_path, monkeypatch, runner).run("192.0.2.3")
     script = runner.execs[0][2]
-    assert "WIN=10080" in script                                    # 7 * 1440 minutes
-    # Blocks are chosen by their data's time range (meta.json maxTime vs a
-    # cutoff), NOT by directory mtime -- `-mmin` would mis-select on restore.
-    assert "-mmin" not in script
-    assert "CUTOFF_MS=$(( ( $(date +%s) - WIN * 60 ) * 1000 ))" in script
-    assert '"maxTime"' in script and 'meta.json' in script
-    assert "$MAXT" in script and "$CUTOFF_MS" in script
-    # A snapshot has no live head, so there is no wal/chunks_head to copy.
     assert "chunks_head" not in script and "$DB/wal" not in script
-    assert 'SEL="$SEL ${d%/}"' in script
+    assert "maxTime" not in script and "-mmin" not in script
 
 
 def test_export_script_does_not_mask_a_failed_tar(tmp_path, monkeypatch, enabled):
@@ -286,11 +255,11 @@ def test_incomplete_read_failure_is_a_safe_error(tmp_path, monkeypatch, enabled)
     assert not (tmp_path / "prometheus_tsdb.tar.zst").exists()
 
 
-def test_empty_window_is_a_safe_error(tmp_path, monkeypatch, enabled):
-    runner = FakeRunner(exit_code=7, stderr="no blocks in the selected window")
+def test_empty_snapshot_is_a_safe_error(tmp_path, monkeypatch, enabled):
+    runner = FakeRunner(exit_code=7, stderr="snapshot has no blocks")
     with pytest.raises(PluginError) as ei:
-        configured(tmp_path, monkeypatch, runner, scope="1h").run("192.0.2.3")
-    assert "within the selected time window" in (ei.value.safe_reason or "")
+        configured(tmp_path, monkeypatch, runner).run("192.0.2.3")
+    assert "contained no data" in (ei.value.safe_reason or "")
 
 
 def test_zero_exit_but_no_file_fails(tmp_path, monkeypatch, enabled):
@@ -317,8 +286,7 @@ def test_cleanup_safe_before_run(enabled):
     PrometheusTsdbCollector(LIMITS).cleanup()
 
 
-def test_audit_records_scope_and_read(enabled):
+def test_audit_records_the_read(enabled):
     c = PrometheusTsdbCollector(LIMITS)
-    c.configure({"scope": "24h"})
-    assert c.audit_fields() == {"prometheus_tsdb_scope": "24h",
-                                "prometheus_tsdb_hostpath": HOSTPATH}
+    c.configure({})
+    assert c.audit_fields() == {"prometheus_tsdb_hostpath": HOSTPATH}
