@@ -5,7 +5,6 @@ import { runHeadline } from "../plugins/progress";
 import { stepLabel } from "./runStatus";
 import JobResultsPage from "./JobResultsPage";
 import KubernetesResultPage from "./KubernetesResultPage";
-import TsdbViewer from "./TsdbViewer";
 import "./jobResults.css";
 
 /** Netshoot and Kubernetes diagnostics have their own pages; every other tool gets this one. */
@@ -111,7 +110,15 @@ function ToolResultPage() {
         <p className="muted">{running ? `${name} has not finished yet…` : `${name} produced no result in this run. It may not have been selected, or the run stopped before it started.`}</p>
       )}
 
-      {tool === "prometheus_tsdb" && mine && !("error" in mine) && <TsdbViewer jobId={jobId} />}
+      {tool === "prometheus_tsdb" && mine && !("error" in mine) && (
+        <section aria-labelledby="viewer-head">
+          <h2 id="viewer-head">See the metrics</h2>
+          <p className="muted">Opens the exported data as Grafana graphs, in the app. It runs on the cluster and takes a minute to start.</p>
+          <Link className="btn" to={`/jobs/${encodeURIComponent(jobId)}/results/prometheus_tsdb/viewer`} state={{ autoStart: true }}>
+            View in Grafana
+          </Link>
+        </section>
+      )}
 
       {others.length > 0 && (
         <section aria-labelledby="others-head">

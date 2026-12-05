@@ -20,6 +20,11 @@ export interface ViewerStatus {
   to_ms?: number | null;
 }
 
+export interface TsdbExport { job_id: string; created_at: string | null; summary: string }
+
+/** Runs with a finished Prometheus TSDB export, newest first. */
+export const listExports = () => apiFetch<TsdbExport[]>("/api/tsdb-viewer/exports");
+
 export const startViewer = (jobId: string) =>
   apiFetch<ViewerHandle>(`/api/tsdb-viewer/start/${encodeURIComponent(jobId)}`, { method: "POST" });
 

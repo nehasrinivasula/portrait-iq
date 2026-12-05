@@ -23,11 +23,15 @@ import time
 
 import httpx
 from fastapi import APIRouter, Depends, Request, Response, status
+from sqlalchemy.orm import Session
 
 from app.auth import (User, _b64decode, _b64encode, _configured_demo_credentials,
                       _sign, get_active_user)
 from app.collectors.base import PluginConfigError, PluginError
 from app.config import settings
+from app.db import get_db
+from app.models import Job
+from app.orchestrator.jobs import read_results
 from app.viewer import tsdb_viewer
 
 control_router = APIRouter()        # mounted at /api/tsdb-viewer
@@ -97,6 +101,26 @@ def stop_viewer(response: Response, user: User = Depends(get_active_user)):
     tsdb_viewer.stop()
     response.delete_cookie(_COOKIE, path=settings.tsdb_viewer_route_prefix.rstrip("/"))
     return {"stopped": True}
+
+
+@control_router.get("/exports")
+def list_exports(limit: int = 30, db: Session = Depends(get_db), user: User = Depends(get_active_user)):
+    """Runs that have a finished Prometheus TSDB export, newest first, so the
+    viewer can be opened without finding the run's results page first."""
+    limit = max(1, min(limit, 100))
+    out = []
+    for job in db.query(Job).order_by(Job.created_at.desc()).limit(500):
+        try:
+            mine = next((r for r in read_results(job.id)
+                         if r.get("tool") == "prometheus_tsdb" and "error" not in r), None)
+        except (OSError, ValueError):
+            continue
+        if mine is not None:
+            out.append({"job_id": job.id, "created_at": job.created_at.isoformat() if job.created_at else None,
+                        "summary": mine.get("summary", "")})
+            if len(out) >= limit:
+                break
+    return out
 
 
 @control_router.get("/status")
