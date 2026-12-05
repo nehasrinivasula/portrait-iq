@@ -295,23 +295,24 @@ def _head_window(prom_base: str) -> tuple[int | None, int | None]:
 
 
 def _delete_viewer_pods(runner) -> None:
-    """Delete every tsdb-viewer pod in the namespace, found by LABEL. The pod
-    name carries a unique suffix, so the in-memory handle is the only record of a
-    given pod's name -- and it is lost on a backend restart. Finding pods by the
-    tool label instead clears an orphan (from a restart, or a stop that raced a
-    restart) regardless of its name. Waits for each to be gone so the node's
-    memory is actually freed before a new viewer starts."""
-    try:
-        names = [p.name for p in runner.list_tool_pods() if p.tool == "tsdb-viewer"]
-    except PluginError:
-        return
+    """Delete every tsdb-viewer pod in the namespace, found by LABEL, and
+    confirm each is gone. The pod name carries a unique suffix, so the
+    in-memory handle is the only record of a given pod's name -- and it is lost
+    on a backend restart. Finding pods by the tool label instead clears an
+    orphan (from a restart, or a stop that raced a restart) regardless of its
+    name.
+
+    Fails closed: if the pods cannot be listed, a delete fails, or a pod is
+    still there after the wait, this raises. A second viewer must never start
+    beside one we could not remove (one-pod memory budget on the node), and a
+    stop must never report success while the pod runs."""
+    names = [p.name for p in runner.list_tool_pods() if p.tool == "tsdb-viewer"]
     for name in names:
-        try:
-            runner.delete(name)
-        except PluginError:
-            pass
-    for name in names:
-        runner.wait_gone(name, 30)
+        runner.delete(name)
+    still = [n for n in names if not runner.wait_gone(n, 30)]
+    if still:
+        raise PluginError(f"viewer pod(s) still present: {still}",
+                          safe_reason="The previous viewer is still shutting down. Try again in a minute.")
 
 
 def start(job_id: str) -> ViewerHandle:
@@ -327,6 +328,7 @@ def start(job_id: str) -> ViewerHandle:
         runner = k8s.get_pod_runner()
         # Clear any running or orphaned viewer first (by label), so only one
         # viewer runs at a time on the memory-tight node.
+        # Raises if the old pod cannot be confirmed gone; _active is kept then.
         _delete_viewer_pods(runner)
         _active = None
 
