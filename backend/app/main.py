@@ -1,6 +1,6 @@
 import time
 
-from fastapi import Depends, FastAPI, Query, Request, status
+from fastapi import Depends, FastAPI, Query, Request, Response, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -23,7 +23,7 @@ from app.storage.routes import router as logs_router
 from app.tasks.routes import router as tasks_router
 from app.timeline.routes import router as timeline_router
 from app.tasks.service import recover_interrupted_tasks
-from app.viewer.routes import control_router as tsdb_viewer_router, proxy_router as tsdb_view_proxy_router
+from app.viewer.routes import control_router as tsdb_viewer_router, proxy_router as tsdb_view_proxy_router, clear_cookie as clear_viewer_cookie
 
 # Before anything logs, so every record (including startup) is masked. SCRUM-72.
 install_log_redaction()
@@ -84,11 +84,12 @@ def login(credentials: LoginRequest, db: Session = Depends(get_db)):
 
 
 @app.post("/api/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
-def logout(leftovers: int = Query(0, ge=0, le=100000), db: Session = Depends(get_db),
+def logout(response: Response, leftovers: int = Query(0, ge=0, le=100000), db: Session = Depends(get_db),
            user: User = Depends(get_current_user)):
     """End this login session on the server. Works on a locked session too:
     signing out must never be refused."""
     end_session(db, user)
+    clear_viewer_cookie(response)   # the Grafana viewer's cookie must not outlive the login
     # "leftovers" is what the sign-out prompt still showed as undecided when the engineer chose to sign out anyway.
     note = f" leftovers_undecided={leftovers}" if leftovers else ""
     log_action(db, user.id, "logout", detail=f"outcome=signed_out{note}", session_id=user.session_id)
