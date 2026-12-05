@@ -12,7 +12,7 @@
  * engineer does not hand-write it. Menu names checked against Admin Console and
  * Monitor 6.1.2 on the lab bench, 2026-11-24.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 export interface GuideStep {
   /** Download panel shown under this step (setup steps only). */
@@ -102,8 +102,9 @@ export const RTI_SETUP_STEPS: GuideStep[] = [
     items: [
       "Download the RTI tools image below. It is large (~10 GB), so download it once and keep it. It already includes RTI Admin Console, RTI Monitor and the secure-DDS files, so there is nothing else to install.",
       "On your laptop, install a container runtime (Docker Desktop or Podman) and a VNC viewer.",
-      "Load the image with `docker load -i rti-tools.tar`, then run it. It starts a VNC desktop with the tools inside.",
-      "Connect your VNC viewer to the container's desktop. RTI Admin Console and RTI Monitor open there.",
+      "Load the image with `docker load -i rti-tools.tar`.",
+      "Start it with `docker run -d --name rtitools-gui -p 127.0.0.1:5901:5901 axone-umf-rtitools:router-certs`. It starts a VNC desktop with the tools inside.",
+      "Connect your VNC viewer to `localhost:5901`. RTI Admin Console and RTI Monitor open there.",
     ],
   },
   {
@@ -164,6 +165,23 @@ export const RTI_GUIDE_NOTES: string[] = [
   "If Admin Console says “Errors have occurred”, choose No. The tools only listen, so Admin Console is not allowed to send commands. Discovery and the export still work.",
 ];
 
+const IMAGE_URL = "/downloads/rti-tools.tar";
+
+/** Whether the tools image is really being served. A site without it answers
+ * this URL with the app's own page (or a 404), so the link is shown only when
+ * the answer is a file, never as a download that cannot work. */
+export function useImageAvailable(): boolean | null {
+  const [ok, setOk] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetch(IMAGE_URL, { method: "HEAD" })
+      .then((r) => { if (live) setOk(r.ok && !(r.headers.get("content-type") ?? "").includes("text/html")); })
+      .catch(() => { if (live) setOk(false); });
+    return () => { live = false; };
+  }, []);
+  return ok;
+}
+
 /** Text with `backticked` names shown as code. */
 function Rich({ text }: { text: string }) {
   return <>{text.split("`").map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part))}</>;
@@ -193,6 +211,7 @@ function Shot({ file, alt }: { file: string; alt: string }) {
 }
 
 export default function RtiExportGuide() {
+  const imageAvailable = useImageAvailable();
   const [routerHost, setRouterHost] = useState("");
   // Default: the tools are already running, so start at the export. The link at
   // the top adds the two setup steps in front for someone who has no RTI tools.
@@ -246,7 +265,14 @@ export default function RtiExportGuide() {
 
         {step.extra === "image" && (
           <div className="guide-config">
-            <a className="btn" href="/downloads/rti-tools.tar" download>Download RTI tools image (~10 GB)</a>
+            {imageAvailable === false ? (
+              <p className="muted" role="status">
+                The RTI tools image is not available from this system yet. Ask your GE contact for the
+                <code>rti-tools.tar</code> file, then continue with the steps above.
+              </p>
+            ) : (
+              <a className="btn" href={IMAGE_URL} download aria-disabled={imageAvailable === null}>Download RTI tools image (~10 GB)</a>
+            )}
           </div>
         )}
         {step.extra === "config" && (

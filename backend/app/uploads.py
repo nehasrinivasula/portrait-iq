@@ -62,8 +62,11 @@ def exists(upload_id: str, kind: str) -> bool:
         return False
 
 
-def save(stream: BinaryIO, kind: str) -> tuple[str, int]:
-    """Store the stream as a new upload; returns (upload_id, size)."""
+def save(stream: BinaryIO, kind: str, *, checked: bool = False) -> tuple[str, int]:
+    """Store the stream as a new upload; returns (upload_id, size). `checked`
+    means the caller already validated the content (detect_rti), so the
+    first-bytes check is skipped: detection allows leading whitespace and the
+    prefix check does not, and the two must not disagree."""
     if kind not in KINDS:
         raise UploadError(f"unsupported upload kind {kind!r}; supported: {sorted(KINDS)}")
     limit = settings.upload_max_mb * 1024 * 1024
@@ -76,7 +79,7 @@ def save(stream: BinaryIO, kind: str) -> tuple[str, int]:
         fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
         with os.fdopen(fd, "wb") as f:
             while chunk := stream.read(CHUNK_BYTES):
-                if size == 0 and not chunk[:4].startswith(KINDS[kind]):
+                if size == 0 and not checked and not chunk[:4].startswith(KINDS[kind]):
                     raise UploadError(f"this file is not a {kind} file")
                 size += len(chunk)
                 if size > limit:
@@ -143,5 +146,5 @@ def save_rti(stream: BinaryIO) -> tuple[str, str, int]:
     Returns (upload_id, kind, size)."""
     kind = detect_rti(stream.read(SNIFF_BYTES))
     stream.seek(0)
-    upload_id, size = save(stream, kind)
+    upload_id, size = save(stream, kind, checked=True)
     return upload_id, kind, size

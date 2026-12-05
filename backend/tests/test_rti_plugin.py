@@ -593,6 +593,21 @@ def test_save_rti_stores_under_the_detected_kind():
     assert kind == "rti_monitor" and uploads.exists(upload_id, "rti_monitor")
 
 
+@pytest.mark.parametrize("body", [
+    b"\n<?xml version=\"1.0\"?><system/>",      # leading newline
+    b"   <system><domain/></system>",            # leading spaces, no declaration
+    b"<system/>",                                # root element first
+    b"\xef\xbb\xbf<system/>",                      # BOM, no declaration
+    b"<!-- discovery data --><system/>",         # comment first (Admin Console 6.1.2)
+    b"\xef\xbb\xbf\n<?xml version=\"1.0\"?><system/>",
+])
+def test_save_rti_accepts_every_xml_form_detection_accepts(body):
+    # Detection and storage once used different rules, so valid XML passed
+    # detection and then failed with "not a rti_admin file".
+    upload_id, kind, size = uploads.save_rti(io.BytesIO(body))
+    assert kind == "rti_admin" and size == len(body) and uploads.exists(upload_id, "rti_admin")
+
+
 def test_import_both_files_in_one_run(tmp_path):
     files = {"admin_console": rti_upload(ADMIN_XML, "rti_admin"), "monitor": rti_upload(MONITOR_SER, "rti_monitor")}
     r = RtiCollector(LIMITS)
