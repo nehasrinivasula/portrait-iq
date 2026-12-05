@@ -563,3 +563,56 @@ def test_rti_uploads_enforce_magic_bytes():
         uploads.save(io.BytesIO(b"not xml at all"), "rti_admin")
     with pytest.raises(uploads.UploadError, match="not a rti_monitor file"):
         uploads.save(io.BytesIO(b"<?xml version='1.0'?><dds/>"), "rti_monitor")
+
+
+# --- Both exports in one run, and telling them apart (SCRUM-123) -------------
+
+def test_detect_rti_tells_the_two_exports_apart():
+    assert uploads.detect_rti(ADMIN_XML[:4096]) == "rti_admin"
+    assert uploads.detect_rti(b"\xef\xbb\xbf" + ADMIN_XML[:4096]) == "rti_admin"
+    assert uploads.detect_rti(MONITOR_SER[:65536]) == "rti_monitor"
+
+
+@pytest.mark.parametrize("head,expect", [
+    (b"", "empty"),
+    (b"\xd4\xc3\xb2\xa1" + b"\0" * 20, "packet capture"),
+    (b"PK\x03\x04rest", "compressed"),
+    (b"<?xml version='1.0'?><other/>", "top element is <other>"),
+    (b"\xac\xed\x00\x05sr\x00\x0ajava.Thing", "not an RTI Monitor"),
+    (b"hello world", "isn't recognized"),
+])
+def test_detect_rti_explains_what_is_wrong(head, expect):
+    with pytest.raises(uploads.UploadError, match=expect):
+        uploads.detect_rti(head)
+
+
+def test_save_rti_stores_under_the_detected_kind():
+    upload_id, kind, size = uploads.save_rti(io.BytesIO(ADMIN_XML))
+    assert kind == "rti_admin" and size == len(ADMIN_XML) and uploads.exists(upload_id, "rti_admin")
+    upload_id, kind, _ = uploads.save_rti(io.BytesIO(MONITOR_SER))
+    assert kind == "rti_monitor" and uploads.exists(upload_id, "rti_monitor")
+
+
+def test_import_both_files_in_one_run(tmp_path):
+    files = {"admin_console": rti_upload(ADMIN_XML, "rti_admin"), "monitor": rti_upload(MONITOR_SER, "rti_monitor")}
+    r = RtiCollector(LIMITS)
+    r.configure({"mode": "import", "files": files})
+    r.bind_job("job-1", tmp_path)
+    assert r.audit_fields() == {"mode": "import", "files": files}
+    result = r.run("")
+    assert "Admin Console export" in result.summary and "RTI Monitor session" in result.summary
+    names = {p.rsplit("/", 1)[-1] for p in result.artifact_paths}
+    assert names == {"rti_admin_console.xml", "rti_monitor.ser", "rti.json"}
+    info = json.loads((tmp_path / "rti.json").read_text())
+    assert set(info) == {"admin_console", "monitor"}
+
+
+def test_import_files_option_is_validated():
+    good = rti_upload(ADMIN_XML, "rti_admin")
+    for bad in ({"mode": "import", "files": {}},
+                {"mode": "import", "files": {"nope": good}},
+                {"mode": "import", "files": {"admin_console": "0" * 32}},
+                {"mode": "import", "files": {"monitor": good}},     # an xml upload is not a monitor upload
+                {"mode": "import", "files": {"admin_console": good}, "artifact": "admin_console"}):
+        with pytest.raises(PluginConfigError):
+            RtiCollector(LIMITS).configure(bad)

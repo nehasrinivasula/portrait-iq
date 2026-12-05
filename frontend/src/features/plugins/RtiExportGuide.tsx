@@ -15,6 +15,11 @@
 import { useState } from "react";
 
 export interface GuideStep {
+  /** Download panel shown under this step (setup steps only). */
+  extra?: "image" | "config";
+  /** Optional screenshots shown under a sub-step (0-based `item`). The file lives in
+   * public/rti-guide/; a missing file simply isn't shown. */
+  shots?: { item: number; file: string; alt: string }[];
   title: string;
   items: string[];
 }
@@ -72,7 +77,7 @@ export function buildQosXml(routerHost: string): string {
   4. In Admin Console, open each connection on its domain and pick the matching
      profile: PortraitIqGui::adminconsole_dom7 / _dom12 / _dom13. The port must
      match the domain.
-${host === "ROUTER_HOST" ? "\n  NOTE: replace ROUTER_HOST below with the router's address (ask your mentors).\n" : ""}  Run the tools with the SvcAxRtiTools identity (GE's secure-DDS files); without
+${host === "ROUTER_HOST" ? "\n  NOTE: replace ROUTER_HOST below with the system's router address.\n" : ""}  Run the tools with the SvcAxRtiTools identity (GE's secure-DDS files); without
   it the encrypted traffic shows nothing.
 -->
 <dds xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -86,18 +91,27 @@ ${profiles}
 `;
 }
 
-// Shown only in the "I need the RTI tools" path: we provide the tools as a
+// Shown only on the "I don't have the RTI tools" path: we provide the tools as a
 // container image (RTI Connext 6.1.2 Admin Console + Monitor + secure-DDS files,
 // with a VNC desktop), so the FE downloads + runs it rather than installing
-// anything. Someone who already has it running skips straight to the export.
+// anything. Someone who already has it running starts at the export.
 export const RTI_SETUP_STEPS: GuideStep[] = [
   {
-    title: "Get the RTI tools (one time)",
+    title: "Get the RTI tools",
+    extra: "image",
     items: [
-      "Download the RTI tools image below — it is large (~10 GB), so do it once and keep it. It bundles RTI Admin Console, RTI Monitor and the secure-DDS files, so there is nothing else to install.",
-      "You need a container runtime (Docker Desktop or Podman) and a VNC viewer on the laptop. Load the image with `docker load -i rti-tools.tar`, then run it — it starts a VNC desktop with the tools inside.",
-      "Open your VNC viewer and connect to the container's desktop; that is where RTI Admin Console and RTI Monitor open.",
-      "Download the RTI config below and drop it in where the tools load it, so they can reach the system's domains over the router (the file has the exact instructions inside). Connect the laptop to the system's network.",
+      "Download the RTI tools image below. It is large (~10 GB), so download it once and keep it. It already includes RTI Admin Console, RTI Monitor and the secure-DDS files, so there is nothing else to install.",
+      "On your laptop, install a container runtime (Docker Desktop or Podman) and a VNC viewer.",
+      "Load the image with `docker load -i rti-tools.tar`, then run it. It starts a VNC desktop with the tools inside.",
+      "Connect your VNC viewer to the container's desktop. RTI Admin Console and RTI Monitor open there.",
+    ],
+  },
+  {
+    title: "Load the RTI config",
+    extra: "config",
+    items: [
+      "Download the RTI config below and put it where the tools load it. This lets them reach the system's domains over the router. The file has the exact instructions inside.",
+      "Connect your laptop to the system's network.",
     ],
   },
 ];
@@ -105,9 +119,13 @@ export const RTI_SETUP_STEPS: GuideStep[] = [
 export const RTI_GUIDE_STEPS: GuideStep[] = [
   {
     title: "Export the Admin Console file (.xml)",
+    shots: [
+      { item: 1, file: "admin-domains.png", alt: "RTI Admin Console with Domain 7, 12 and 13 listed in the DDS Logical View" },
+      { item: 3, file: "admin-export-menu.png", alt: "The File menu in RTI Admin Console with Export Discovery Data highlighted" },
+    ],
     items: [
       "Open RTI Admin Console (in the tools' desktop).",
-      "Check that Domain 7, Domain 12 and Domain 13 are listed in the DDS Logical View on the left. If they are missing, the discovery peers aren't set — load the RTI config (see the setup steps) and reconnect; without the peers the tools cannot see the system.",
+      "Check that Domain 7, Domain 12 and Domain 13 are listed in the DDS Logical View on the left. If one is missing, the discovery peers aren't set. Load the RTI config (choose “I don't have the RTI tools yet” above to get it) and reconnect. Without the peers, the tools cannot see the system.",
       "Wait about a minute, until topics such as umfreg appear under Domain 12.",
       "Choose File ▸ Export Discovery Data. Leave every obfuscation option unchecked.",
       "On the Choose File page, enter where to save it, for example `discovery-data.xml` on your Desktop, then click Finish.",
@@ -115,9 +133,14 @@ export const RTI_GUIDE_STEPS: GuideStep[] = [
   },
   {
     title: "Save the RTI Monitor file (.ser)",
+    shots: [
+      { item: 1, file: "monitor-join-domain.png", alt: "The Join DDS Domain dialog in RTI Monitor" },
+      { item: 2, file: "monitor-domains-bar.png", alt: "The RTI Monitor status bar showing Domains: 3" },
+      { item: 3, file: "monitor-save.png", alt: "The File menu in RTI Monitor with Save highlighted" },
+    ],
     items: [
       "Open RTI Monitor (in the tools' desktop).",
-      "At “Join DDS Domain”, enter 12 and click OK. Then use Domain ▸ Join Domain for 13, and again for 7. (If joining a domain finds nothing, its peer isn't set — see the setup steps.)",
+      "At “Join DDS Domain”, enter 12 and click OK. Then use Domain ▸ Join Domain for 13, and again for 7. If joining a domain finds nothing, its peer isn't set. Load the RTI config (choose “I don't have the RTI tools yet” above to get it).",
       "Wait about a minute, until Domains: 3 shows in the bar at the bottom.",
       "Choose File ▸ Save and save it, for example as `monitor-session.ser` on your Desktop.",
     ],
@@ -125,20 +148,20 @@ export const RTI_GUIDE_STEPS: GuideStep[] = [
   {
     title: "Upload the files here",
     items: [
-      "Pick which export below and choose its file.",
-      "To include both, add the other one in a second run.",
+      "Under “Upload RTI files” below, choose the .xml and the .ser. You can pick them together or one at a time.",
+      "We check which file is which. If one isn't the right kind of file, we tell you what to export instead.",
     ],
   },
 ];
 
-/** One line under the title, above the setup/ready toggle. */
-export const RTI_GUIDE_NEEDS =
-  "Both files come from GE's RTI tools. We provide the tools as a container image you run on your laptop — if you don't have it yet, choose “I need the RTI tools” below to get it.";
+/** One line under the title, above the steps. */
+export const RTI_GUIDE_INTRO =
+  "You need two files from GE's RTI tools: an Admin Console export (.xml) and an RTI Monitor session (.ser). Work through the steps below, then upload them here.";
 
 export const RTI_GUIDE_NOTES: string[] = [
-  "Can't see any domains? Almost always the discovery peers aren't set — the router won't answer the tools without the RTI config loaded, so nothing appears to “discover”.",
+  "Can't see any domains? Almost always the discovery peers aren't set. The router won't answer the tools unless the RTI config is loaded, so nothing appears to “discover”.",
   "RTI Monitor's statistics are expected to be empty for now: the tools can see the system but not its monitoring domain. The .ser still records which participants, topics, writers and readers exist.",
-  "If Admin Console says “Errors have occurred”, choose No. The tools only listen, so Admin Console is not allowed to send commands; discovery and the export still work.",
+  "If Admin Console says “Errors have occurred”, choose No. The tools only listen, so Admin Console is not allowed to send commands. Discovery and the export still work.",
 ];
 
 /** Text with `backticked` names shown as code. */
@@ -158,73 +181,104 @@ function downloadQos(routerHost: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-function Steps({ steps }: { steps: GuideStep[] }) {
+/** A screenshot under a step; hidden until its file exists in public/rti-guide/. */
+function Shot({ file, alt }: { file: string; alt: string }) {
+  const [missing, setMissing] = useState(false);
+  if (missing) return null;
   return (
-    <ol className="guide-steps">
-      {steps.map((s) => (
-        <li key={s.title}>
-          <span className="guide-step-title">{s.title}</span>
-          <ul>{s.items.map((i) => <li key={i}><Rich text={i} /></li>)}</ul>
-        </li>
-      ))}
-    </ol>
+    <a className="guide-shot" href={`/rti-guide/${file}`} target="_blank" rel="noreferrer">
+      <img src={`/rti-guide/${file}`} alt={alt} loading="lazy" onError={() => setMissing(true)} />
+    </a>
   );
 }
 
 export default function RtiExportGuide() {
   const [routerHost, setRouterHost] = useState("");
-  // "setup": the FE still needs the tools (show how to get + configure them).
-  // "ready": the tools are already running -- skip straight to the export steps.
-  const [mode, setMode] = useState<"setup" | "ready">("setup");
+  // Default: the tools are already running, so start at the export. The link at
+  // the top adds the two setup steps in front for someone who has no RTI tools.
+  const [needsTools, setNeedsTools] = useState(false);
+  const [current, setCurrent] = useState(0);
+
+  const steps = needsTools ? [...RTI_SETUP_STEPS, ...RTI_GUIDE_STEPS] : RTI_GUIDE_STEPS;
+  const step = steps[current];
+  const last = current === steps.length - 1;
+
+  const chooseSetup = (value: boolean) => { setNeedsTools(value); setCurrent(0); };
+
   return (
     <details className="guide">
-      <summary>How to get these files</summary>
-      <p><Rich text={RTI_GUIDE_NEEDS} /></p>
+      <summary>Instructions</summary>
+      <p className="guide-intro"><Rich text={RTI_GUIDE_INTRO} /></p>
 
-      <div className="guide-mode" role="group" aria-label="Do you have the RTI tools yet?">
-        <button type="button" className={`btn ${mode === "setup" ? "" : "ghost"}`}
-                aria-pressed={mode === "setup"} onClick={() => setMode("setup")}>
-          I need the RTI tools
-        </button>
-        <button type="button" className={`btn ${mode === "ready" ? "" : "ghost"}`}
-                aria-pressed={mode === "ready"} onClick={() => setMode("ready")}>
-          My RTI tools are already running
-        </button>
-      </div>
+      <p className="guide-switch">
+        {needsTools ? (
+          <>Setting up the tools first.{" "}
+            <button type="button" className="link-btn" onClick={() => chooseSetup(false)}>
+              I already have the RTI tools running</button></>
+        ) : (
+          <button type="button" className="link-btn" onClick={() => chooseSetup(true)}>
+            I don't have the RTI tools yet</button>
+        )}
+      </p>
 
-      {mode === "setup" && (
-        <>
-          <Steps steps={RTI_SETUP_STEPS} />
-          <div className="guide-config">
-            <a className="btn ghost" href="/downloads/rti-tools.tar" download>
-              Download RTI tools image (~10 GB)
-            </a>
-            <label>
-              Router address (optional — ask your mentors){" "}
-              <input
-                type="text"
-                value={routerHost}
-                placeholder="e.g. the system's address"
-                onChange={(e) => setRouterHost(e.target.value)}
-              />
-            </label>
-            <button type="button" className="btn ghost" onClick={() => downloadQos(routerHost)}>
-              Download RTI config
+      <ol className="guide-stepper" aria-label="Steps">
+        {steps.map((s, i) => (
+          <li key={s.title}>
+            <button type="button" className={`guide-pill${i === current ? " current" : ""}${i < current ? " done" : ""}`}
+                    aria-current={i === current ? "step" : undefined} onClick={() => setCurrent(i)}>
+              <span className="guide-num" aria-hidden="true">{i < current ? "✓" : i + 1}</span>
+              <span className="guide-pill-label">{s.title}</span>
             </button>
+          </li>
+        ))}
+      </ol>
+
+      <section className="guide-card" aria-live="polite">
+        <h4>Step {current + 1} of {steps.length}: {step.title}</h4>
+        <ol className="guide-do">
+          {step.items.map((item, i) => (
+            <li key={item}>
+              <Rich text={item} />
+              {step.shots?.filter((sh) => sh.item === i).map((sh) => <Shot key={sh.file} {...sh} />)}
+            </li>
+          ))}
+        </ol>
+
+        {step.extra === "image" && (
+          <div className="guide-config">
+            <a className="btn" href="/downloads/rti-tools.tar" download>Download RTI tools image (~10 GB)</a>
+          </div>
+        )}
+        {step.extra === "config" && (
+          <div className="guide-config">
+            <label className="guide-host">
+              <span>Router address (optional)</span>
+              <input type="text" value={routerHost} placeholder="e.g. the system's router address"
+                     onChange={(e) => setRouterHost(e.target.value)} />
+            </label>
+            <button type="button" className="btn" onClick={() => downloadQos(routerHost)}>Download RTI config</button>
             <p className="muted">
-              The config is a ready-made <code>USER_QOS_PROFILES.xml</code> with Domains 7/12/13 and
-              their WAN ports filled in. Leave the address blank to get a file with a{" "}
-              <code>ROUTER_HOST</code> placeholder and setup instructions inside.
+              A ready-made <code>USER_QOS_PROFILES.xml</code> with Domains 7/12/13 and their WAN ports filled in.
+              Leave the address blank to get a file with a <code>ROUTER_HOST</code> placeholder and setup
+              instructions inside.
             </p>
           </div>
-        </>
-      )}
+        )}
 
-      <Steps steps={RTI_GUIDE_STEPS} />
+        <div className="guide-nav">
+          <button type="button" className="btn ghost" disabled={current === 0} onClick={() => setCurrent(current - 1)}>Back</button>
+          {last
+            ? <span className="muted">Choose your files below.</span>
+            : <button type="button" className="btn" onClick={() => setCurrent(current + 1)}>Next step</button>}
+        </div>
+      </section>
 
-      <ul className="guide-notes muted">
-        {RTI_GUIDE_NOTES.map((n) => <li key={n}><Rich text={n} /></li>)}
-      </ul>
+      <details className="guide-help">
+        <summary>Something not working?</summary>
+        <ul className="guide-notes">
+          {RTI_GUIDE_NOTES.map((n) => <li key={n}><Rich text={n} /></li>)}
+        </ul>
+      </details>
     </details>
   );
 }

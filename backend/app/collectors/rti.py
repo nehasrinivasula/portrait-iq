@@ -124,6 +124,7 @@ class RtiCollector(Collector):
         self.duration_s = self.DEFAULT_DURATION_S
         self.artifact: str | None = None
         self.upload_id: str | None = None
+        self.files: dict[str, str] = {}   # import mode: artifact -> upload_id
         self._runner = None
         self._pod: str | None = None
         self._claimed_domain: int | None = None
@@ -158,27 +159,46 @@ class RtiCollector(Collector):
             raise PluginConfigError(f"rti duration_s must be a whole number from 10 to {self.MAX_DURATION_S}")
         self.domain, self.duration_s = domain, duration_s
         self.artifact = self.upload_id = None
+        self.files = {}
         self.options = {"domain": domain, "duration_s": duration_s}
 
     def _configure_import(self, options):
         # No image, pod or network: we only read an uploaded file, so this is
         # allowed even when the rtitools image is absent (rti_enabled is False).
-        unknown = sorted(set(options) - {"mode", "artifact", "upload_id"})
+        unknown = sorted(set(options) - {"mode", "artifact", "upload_id", "files"})
         if unknown:
             raise PluginConfigError(f"rti import mode does not accept options: {unknown}")
-        artifact = options.get("artifact")
-        if artifact not in ARTIFACTS:
-            raise PluginConfigError(f"rti import needs artifact one of {sorted(ARTIFACTS)}")
-        kind, _ext, label = ARTIFACTS[artifact]
-        upload_id = options.get("upload_id")
-        if not uploads.is_valid_id(upload_id):
-            raise PluginConfigError(
-                f"rti import mode needs the upload_id returned by POST /api/uploads?kind={kind}"
-            )
-        if not uploads.exists(upload_id, kind):
-            raise PluginConfigError(f"rti: no uploaded {label} with that upload_id")
-        self.artifact, self.upload_id = artifact, upload_id
-        self.options = {"mode": "import", "artifact": artifact, "upload_id": upload_id}
+        if "files" in options:
+            # Both exports in one run: {"admin_console": upload_id, "monitor": upload_id}
+            # (either may be left out, but not both).
+            if "artifact" in options or "upload_id" in options:
+                raise PluginConfigError("rti import: pass either files or artifact + upload_id, not both")
+            files = options["files"]
+            if not isinstance(files, dict) or not files:
+                raise PluginConfigError("rti import: files needs at least one of "
+                                        f"{sorted(ARTIFACTS)} with its upload_id")
+            if set(files) - set(ARTIFACTS):
+                raise PluginConfigError(f"rti import files must be keyed by {sorted(ARTIFACTS)}")
+        else:
+            artifact = options.get("artifact")
+            if artifact not in ARTIFACTS:
+                raise PluginConfigError(f"rti import needs artifact one of {sorted(ARTIFACTS)}")
+            files = {artifact: options.get("upload_id")}
+        for artifact, upload_id in files.items():
+            kind, _ext, label = ARTIFACTS[artifact]
+            if not uploads.is_valid_id(upload_id):
+                raise PluginConfigError(
+                    f"rti import mode needs the upload_id returned by POST /api/uploads?kind={kind}"
+                )
+            if not uploads.exists(upload_id, kind):
+                raise PluginConfigError(f"rti: no uploaded {label} with that upload_id")
+        self.files = dict(files)
+        if "files" in options:
+            self.artifact = self.upload_id = None
+            self.options = {"mode": "import", "files": dict(files)}
+        else:
+            (self.artifact, self.upload_id), = files.items()
+            self.options = {"mode": "import", "artifact": self.artifact, "upload_id": self.upload_id}
 
     def audit_fields(self):
         return dict(self.options)
@@ -305,11 +325,26 @@ class RtiCollector(Collector):
         )
 
     def _import(self, out_dir) -> CollectorResult:
+        """Ingest the uploaded RTI GUI export(s). One file keeps the original
+        layout (rti.json is that file's summary); both files go into one
+        rti.json keyed by artifact, with one summary line per file."""
+        done = {a: self._import_one(a, self.files[a], out_dir) for a in ARTIFACTS if a in self.files}
+        infos = {a: d[0] for a, d in done.items()}
+        info = next(iter(infos.values())) if len(infos) == 1 else infos
+        (out_dir / "rti.json").write_text(json.dumps(info, indent=2))
+        return CollectorResult(
+            tool=self.name,
+            artifact_paths=[str(d[3]) for d in done.values()] + [str(out_dir / "rti.json")],
+            summary="; ".join(d[1] for d in done.values()),
+            warnings=[w for d in done.values() for w in d[2]],
+        )
+
+    def _import_one(self, artifact, upload_id, out_dir):
         """Ingest an uploaded RTI GUI export: store the raw file as a job
         artifact and summarize it -- the Admin Console XML's topology, or the
         Monitor .ser's entities and whether it holds any statistics."""
-        kind, ext, label = ARTIFACTS[self.artifact]
-        src = uploads.path_for(self.upload_id, kind)
+        kind, ext, label = ARTIFACTS[artifact]
+        src = uploads.path_for(upload_id, kind)
         if not src.is_file():
             raise PluginError(f"rti: the uploaded {label} is gone; upload it again")
         size_mb = src.stat().st_size / (1024 * 1024)
@@ -318,11 +353,11 @@ class RtiCollector(Collector):
                 f"rti: the file is {size_mb:.0f} MB, over this job's {self.limits.max_output_mb} MB limit"
             )
         data = src.read_bytes()
-        raw = out_dir / f"rti_{self.artifact}.{ext}"
+        raw = out_dir / f"rti_{artifact}.{ext}"
         raw.write_bytes(data)   # keep the original, downloadable and packaged with the job
 
         warnings = []
-        if self.artifact == "admin_console":
+        if artifact == "admin_console":
             found = summarize_admin_console(data)   # may raise PluginError on a bad file
             info = {"source": "admin_console_export", **found}
             domains = ", ".join(str(d) for d in found["domains"]) or "none"
@@ -370,13 +405,7 @@ class RtiCollector(Collector):
                     "the RTI tools cannot reach the monitoring domain."
                 )
 
-        (out_dir / "rti.json").write_text(json.dumps(info, indent=2))
-        return CollectorResult(
-            tool=self.name,
-            artifact_paths=[str(raw), str(out_dir / "rti.json")],
-            summary=summary,
-            warnings=warnings,
-        )
+        return info, summary, warnings, raw
 
     def cleanup(self) -> None:
         # Release the per-domain claim only once the pod is actually gone. A pod

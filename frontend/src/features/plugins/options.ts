@@ -23,17 +23,15 @@ export const TSHARK_PRESETS = [
 ] as const;
 export type TsharkPresetId = (typeof TSHARK_PRESETS)[number]["id"];
 
-/** RTI import mode (SCRUM-123): which GUI export the operator uploaded, and the
- * upload kind each one is saved under (POST /api/uploads?kind=...). */
+/** RTI import mode (SCRUM-123): the two GUI exports the operator uploads. Both go
+ * in one box and the server works out which is which (POST /api/uploads/rti). */
 export const RTI_ARTIFACTS = [
-  { id: "admin_console", kind: "rti_admin", accept: ".xml",
-    label: "Admin Console discovery export", hint: "A .xml from RTI Admin Console (File ▸ Export Discovery Data)" },
-  { id: "monitor", kind: "rti_monitor", accept: ".ser",
-    label: "Monitor saved session", hint: "A .ser saved from RTI Monitor (File ▸ Save)" },
+  { id: "admin_console", accept: ".xml", label: "Admin Console export (.xml)",
+    how: "RTI Admin Console ▸ File ▸ Export Discovery Data" },
+  { id: "monitor", accept: ".ser", label: "RTI Monitor session (.ser)",
+    how: "RTI Monitor ▸ File ▸ Save" },
 ] as const;
 export type RtiArtifactId = (typeof RTI_ARTIFACTS)[number]["id"];
-export const rtiArtifact = (id: RtiArtifactId) =>
-  RTI_ARTIFACTS.find((a) => a.id === id) ?? RTI_ARTIFACTS[0];
 
 export interface TsharkChoice {
   mode: "run" | "import";
@@ -47,10 +45,9 @@ export interface TsharkChoice {
   interfaceName: string;
 }
 export interface RtiChoice {
-  /** The RTI tool is import-only: ingest an uploaded RTI GUI export (.xml/.ser).
-   * Live rtiddsspy is not offered -- the deliverable is the GUI export flow. */
-  artifact: RtiArtifactId;
-  uploadId: string | null;
+  /** The RTI tool is import-only: ingest the uploaded RTI GUI exports (.xml and
+   * .ser). Maps each export to its upload id; the server detected which is which. */
+  files: Partial<Record<RtiArtifactId, string>>;
 }
 export interface Choices {
   tshark: TsharkChoice;
@@ -63,7 +60,7 @@ export const defaultChoices = (): Choices => ({
     mode: "run", durationS: String(TSHARK_DEFAULT_S), uploadId: null,
     filterKind: "quick", preset: "rti_all", port: "", proto: "any", interfaceName: "any",
   },
-  rti: { artifact: "admin_console", uploadId: null },
+  rti: { files: {} },
   netshoot: { ports: "22, 443, 6443", dnsNames: "kubernetes.default.svc.cluster.local, axone-log-export-tcp.pm.svc.cluster.local", extraTargets: "" },
 });
 
@@ -102,8 +99,10 @@ export function validateChoices(selected: Set<string>, c: Choices): Record<strin
       errs["tshark.upload"] = "Choose a .pcap or .pcapng capture to import.";
     }
   }
-  if (selected.has("rti") && !c.rti.uploadId) {
-    errs["rti.upload"] = `Choose a ${rtiArtifact(c.rti.artifact).accept} file to import.`;
+  if (selected.has("rti")) {
+    const missing = RTI_ARTIFACTS.filter((a) => !c.rti.files[a.id]);
+    if (missing.length === RTI_ARTIFACTS.length) errs["rti.upload"] = "Upload the Admin Console .xml and the RTI Monitor .ser.";
+    else if (missing.length) errs["rti.upload"] = `Still needed: the ${missing[0].label}.`;
   }
   if (selected.has("netshoot")) {
     const ports = splitList(c.netshoot.ports);
@@ -132,7 +131,7 @@ export function buildOptions(selected: Set<string>, c: Choices): Record<string, 
       out.tshark = { mode: "run", duration_s: Number(t.durationS), interface: t.interfaceName, ...filter };
     }
   }
-  if (selected.has("rti")) out.rti = { mode: "import", artifact: c.rti.artifact, upload_id: c.rti.uploadId };
+  if (selected.has("rti")) out.rti = { mode: "import", files: { ...c.rti.files } };
   if (selected.has("netshoot")) out.netshoot = {
     ports: splitList(c.netshoot.ports).map(Number), dns_names: splitList(c.netshoot.dnsNames),
     extra_targets: splitList(c.netshoot.extraTargets),

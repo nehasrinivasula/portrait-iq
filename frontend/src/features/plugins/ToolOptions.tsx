@@ -3,8 +3,8 @@ import * as RadioGroup from "@radix-ui/react-radio-group";
 import DurationField from "./DurationField";
 import RtiExportGuide from "./RtiExportGuide";
 import {
-  RTI_ARTIFACTS, TSHARK_DURATION, TSHARK_PRESETS, rtiArtifact,
-  type Choices, type RtiArtifactId, type RtiChoice, type TsharkChoice,
+  RTI_ARTIFACTS, TSHARK_DURATION, TSHARK_PRESETS,
+  type Choices, type RtiArtifactId, type TsharkChoice,
 } from "./options";
 
 interface Props {
@@ -89,41 +89,62 @@ export function TsharkOptions({ uid, choices, onChoices, errors, upload }: Props
   );
 }
 
-export function RtiOptions({ uid, choices, onChoices, errors, upload }: Props) {
-  const r = choices.rti;
-  const set = (patch: Partial<RtiChoice>) => onChoices({ ...choices, rti: { ...r, ...patch } });
-  const art = rtiArtifact(r.artifact);
+/** What the RTI upload box shows: the file name behind each detected export, and what was refused. */
+export interface RtiUploadState {
+  names: Partial<Record<RtiArtifactId, string>>;
+  busy: boolean;
+  errors: string[];
+}
+
+export function RtiOptions({ uid, choices, errors, upload, onFiles, onRemove }: Omit<Props, "upload" | "onChoices"> & {
+  upload: RtiUploadState;
+  onFiles: (files: File[]) => void;
+  onRemove: (artifact: RtiArtifactId) => void;
+}) {
+  const files = choices.rti.files;
+  const problem = upload.errors.length ? upload.errors : errors["rti.upload"] ? [errors["rti.upload"]] : [];
 
   return (
     <div className="plugin-options">
       <RtiExportGuide />
 
       <div className="field">
-        <span className="filter-label" id={`${uid}-r-art`}>Which export</span>
-        <RadioGroup.Root className="option-list" aria-labelledby={`${uid}-r-art`} value={r.artifact}
-          onValueChange={(v) => set({ artifact: v as RtiArtifactId, uploadId: null })}>
+        <div className="file-pick-row">
+        <span className="filter-label">Upload RTI files</span>
+        <div className="file-pick">
+          <input id={`${uid}-r-file`} className="file-hidden" type="file" multiple accept=".xml,.ser"
+            aria-invalid={problem.length > 0}
+            onChange={(e) => { onFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
+          <label htmlFor={`${uid}-r-file`} className="btn ghost">Choose files</label>
+        </div>
+        </div>
+        <div className="hint">
+          Choose the Admin Console .xml and the RTI Monitor .ser together, or one at a time. We check which is which.
+          {upload.busy && " Checking…"}
+        </div>
+
+        <ul className="rti-files" aria-label="Uploaded RTI files">
           {RTI_ARTIFACTS.map((a) => (
-            <RadioGroup.Item key={a.id} value={a.id} className="seg option">
-              <span>{a.label}</span> <span className="opt-hint">{a.hint}</span>
-            </RadioGroup.Item>
+            <li key={a.id} className={files[a.id] ? "got" : "need"}>
+              <span className="rti-file-mark" aria-hidden="true">{files[a.id] ? "✓" : "○"}</span>
+              <span className="rti-file-text">
+                <strong>{a.label}</strong>
+                <span className="muted">{files[a.id] ? upload.names[a.id] ?? "Uploaded" : a.how}</span>
+              </span>
+              {files[a.id] && (
+                <button type="button" className="link-btn" onClick={() => onRemove(a.id)}
+                        aria-label={`Remove the ${a.label}`}>Remove</button>
+              )}
+            </li>
           ))}
-        </RadioGroup.Root>
-      </div>
+        </ul>
 
-      <div className="field">
-        <Label.Root htmlFor={`${uid}-r-file`}>Export file ({art.accept})</Label.Root>
-        <input id={`${uid}-r-file`} type="file" accept={art.accept} aria-invalid={!!(upload.error ?? errors["rti.upload"])}
-          onChange={(e) => upload.onFile(e.target.files?.[0])} />
-        {upload.error || errors["rti.upload"]
-          ? <div className="error-text" role="alert">{upload.error ?? errors["rti.upload"]}</div>
-          : <div className="hint">{upload.busy ? "Uploading…" : upload.name ? `Uploaded: ${upload.name}` : "Up to 500 MB."}</div>}
+        {problem.length > 0 && (
+          <div className="error-text" role="alert">
+            {problem.map((m) => <p key={m}>{m}</p>)}
+          </div>
+        )}
       </div>
-
-      <p className="muted">
-        {r.artifact === "monitor"
-          ? "Save it in RTI Monitor first (File ▸ Save), then upload the .ser here."
-          : "Export it from RTI Admin Console first (File ▸ Export Discovery Data, with the obfuscation options unchecked), then upload the .xml here."}
-      </p>
     </div>
   );
 }

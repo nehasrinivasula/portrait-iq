@@ -89,3 +89,59 @@ def save(stream: BinaryIO, kind: str) -> tuple[str, int]:
         part.unlink(missing_ok=True)
         raise
     return upload_id, size
+
+
+# --- RTI export detection (SCRUM-123) -------------------------------------
+# The field engineer drops both RTI exports in one box and we work out which
+# is which, so nobody has to pick a type first (and a mix-up gets a clear
+# message instead of a confusing failure later).
+
+SNIFF_BYTES = 64 * 1024
+_XML_LEADING = re.compile(rb"\A(?:\s|<!--.*?-->|<\?.*?\?>)*<([A-Za-z_][\w.:-]*)", re.DOTALL)
+_COMPRESSED = (b"PK\x03\x04", b"\x1f\x8b", b"7z\xbc\xaf", b"BZh")
+
+ADMIN_HELP = "In RTI Admin Console choose File ▸ Export Discovery Data and upload that .xml file."
+MONITOR_HELP = "In RTI Monitor choose File ▸ Save and upload that .ser file."
+
+
+def detect_rti(head: bytes) -> str:
+    """Which RTI export this is, from its first bytes: 'rti_admin' (Admin
+    Console discovery export) or 'rti_monitor' (Monitor saved session). Raises
+    UploadError, with a message for the field engineer, for anything else."""
+    if not head:
+        raise UploadError("The file is empty. Check that the export finished saving, then upload it again.")
+    if head.startswith(KINDS["rti_monitor"]):
+        if b"com.rti.dds.monitor" not in head[:SNIFF_BYTES]:
+            raise UploadError(
+                "This is a Java data file, but not an RTI Monitor saved session. " + MONITOR_HELP
+            )
+        return "rti_monitor"
+    if head.startswith(KINDS["pcap"]):
+        raise UploadError(
+            "This is a packet capture (.pcap), not an RTI export. Upload it under "
+            "Wireshark / tshark ▸ Import a capture file. For UMF RTI you need the Admin Console .xml "
+            "and the RTI Monitor .ser."
+        )
+    if head.startswith(_COMPRESSED):
+        raise UploadError("This looks like a compressed archive. Unzip it and upload the .xml or .ser file inside.")
+    m = _XML_LEADING.match(head.removeprefix(b"\xef\xbb\xbf"))
+    if m:
+        tag = m.group(1).decode("ascii", "replace")
+        if tag == "system":
+            return "rti_admin"
+        raise UploadError(
+            f"This XML file isn't an Admin Console discovery export (its top element is <{tag}>). " + ADMIN_HELP
+        )
+    raise UploadError(
+        "This file isn't recognized as an RTI export. Expected the Admin Console discovery export (.xml) "
+        "or the RTI Monitor saved session (.ser). " + ADMIN_HELP + " " + MONITOR_HELP
+    )
+
+
+def save_rti(stream: BinaryIO) -> tuple[str, str, int]:
+    """Detect which RTI export the stream is, then store it under that kind.
+    Returns (upload_id, kind, size)."""
+    kind = detect_rti(stream.read(SNIFF_BYTES))
+    stream.seek(0)
+    upload_id, size = save(stream, kind)
+    return upload_id, kind, size

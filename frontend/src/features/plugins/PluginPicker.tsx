@@ -6,9 +6,11 @@ import type { TaskProgress } from "../tasks/tasksApi";
 import { acquireForJob, listSources, type AcquisitionResult } from "../logs/logsApi";
 import TimeFramePicker from "../logs/TimeFramePicker";
 import { defaultTimeFrame, resolveTimeFrame, toApi } from "../logs/timeframe";
-import { getJobConfiguration, listPlugins, startJob, uploadFile, type Job, type JobConfiguration, type Plugin } from "./api";
+import { getJobConfiguration, listPlugins, startJob, uploadFile, uploadRtiFile, type Job, type JobConfiguration, type Plugin } from "./api";
 import { RtiOptions, TsharkOptions } from "./ToolOptions";
-import { buildOptions, defaultChoices, rtiArtifact, validateChoices, validateTargetIp } from "./options";
+import type { RtiArtifactId } from "./options";
+import type { RtiUploadState } from "./ToolOptions";
+import { buildOptions, defaultChoices, validateChoices, validateTargetIp } from "./options";
 import { useJobs } from "../jobs/JobsContext";
 import DeviceFinder from "../devices/DeviceFinder";
 import "./plugins.css";
@@ -57,10 +59,11 @@ export default function PluginPicker({ onStarted, locked }: {
   const [busy, setBusy] = useState(false);
   // Per-tool upload state: tshark and rti can each import a file independently.
   type UploadState = { name: string | null; busy: boolean; error: string | null };
-  const [uploads, setUploads] = useState<Record<"tshark" | "rti", UploadState>>({
+  const [uploads, setUploads] = useState<Record<"tshark", UploadState>>({
     tshark: { name: null, busy: false, error: null },
-    rti: { name: null, busy: false, error: null },
   });
+  // RTI takes both exports at once: which file landed as which, and what was refused.
+  const [rtiUpload, setRtiUpload] = useState<RtiUploadState>({ names: {}, busy: false, errors: [] });
   const [startError, setStartError] = useState<string | null>(null);
   const [touched, setTouched] = useState<Set<string>>(new Set());   // fields left once: their errors show from then on
   const [limitsOpen, setLimitsOpen] = useState(false);
@@ -124,7 +127,7 @@ export default function PluginPicker({ onStarted, locked }: {
   const fieldErrors = useMemo(() => validateChoices(selected, choices), [selected, choices]);
   const window = useMemo(() => resolveTimeFrame(frame), [frame]);
   const nothingToDo = selected.size === 0 && !logsOn;
-  const anyUploading = uploads.tshark.busy || uploads.rti.busy;
+  const anyUploading = uploads.tshark.busy || rtiUpload.busy;
   const valid = !ipError && !limitError && !nothingToDo && Object.keys(fieldErrors).length === 0 && !anyUploading && (!logsOn || window.ok);
 
   const toggle = (name: string, on: boolean) =>
@@ -133,7 +136,7 @@ export default function PluginPicker({ onStarted, locked }: {
   const selectAll = () => setSelected(allOn ? new Set() : new Set(plugins?.map((p) => p.name)));
 
   async function uploadInto(
-    tool: "tshark" | "rti", kind: string, file: File | undefined, apply: (id: string | null) => void,
+    tool: "tshark", kind: string, file: File | undefined, apply: (id: string | null) => void,
   ) {
     if (!file) return;
     setUploads((u) => ({ ...u, [tool]: { name: u[tool].name, busy: true, error: null } }));
@@ -149,9 +152,26 @@ export default function PluginPicker({ onStarted, locked }: {
 
   const onTsharkFile = (file: File | undefined) =>
     uploadInto("tshark", "pcap", file, (id) => setChoices((c) => ({ ...c, tshark: { ...c.tshark, uploadId: id } })));
-  const onRtiFile = (file: File | undefined) =>
-    uploadInto("rti", rtiArtifact(choices.rti.artifact).kind, file,
-      (id) => setChoices((c) => ({ ...c, rti: { ...c.rti, uploadId: id } })));
+  async function onRtiFiles(files: File[]) {
+    if (!files.length) return;
+    setRtiUpload((u) => ({ ...u, busy: true, errors: [] }));
+    const errors: string[] = [];
+    for (const file of files) {
+      try {
+        const res = await uploadRtiFile(file);
+        // A second file of the same type replaces the first.
+        setChoices((c) => ({ ...c, rti: { files: { ...c.rti.files, [res.artifact]: res.upload_id } } }));
+        setRtiUpload((u) => ({ ...u, names: { ...u.names, [res.artifact]: file.name } }));
+      } catch (e) {
+        errors.push(`${file.name}: ${messageFor(e)}`);
+      }
+    }
+    setRtiUpload((u) => ({ ...u, busy: false, errors }));
+  }
+  function onRtiRemove(artifact: RtiArtifactId) {
+    setChoices((c) => { const files = { ...c.rti.files }; delete files[artifact]; return { ...c, rti: { files } }; });
+    setRtiUpload((u) => { const names = { ...u.names }; delete names[artifact]; return { ...u, names }; });
+  }
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -244,8 +264,8 @@ export default function PluginPicker({ onStarted, locked }: {
                     upload={{ ...uploads.tshark, onFile: onTsharkFile }} />
                 )}
                 {on && p.name === "rti" && (
-                  <RtiOptions uid={uid} choices={choices} onChoices={setChoices} errors={fieldErrors}
-                    upload={{ ...uploads.rti, onFile: onRtiFile }} />
+                  <RtiOptions uid={uid} choices={choices} errors={fieldErrors}
+                    upload={rtiUpload} onFiles={onRtiFiles} onRemove={onRtiRemove} />
                 )}
                 {on && p.name === "netshoot" && <div className="plugin-options">
                   {([

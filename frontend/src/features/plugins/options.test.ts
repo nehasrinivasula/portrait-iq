@@ -42,15 +42,15 @@ describe("validateChoices / buildOptions", () => {
     });
   });
 
-  it("requires an uploaded export for RTI import and sends artifact + upload_id", () => {
+  it("requires both RTI exports and sends them as files", () => {
     const c = defaultChoices();
-    expect(validateChoices(new Set(["rti"]), c)["rti.upload"]).toMatch(/\.xml/);   // admin_console default
-    c.rti.artifact = "monitor";
-    expect(validateChoices(new Set(["rti"]), c)["rti.upload"]).toMatch(/\.ser/);
-    c.rti.uploadId = "deadbeef";
+    expect(validateChoices(new Set(["rti"]), c)["rti.upload"]).toMatch(/Admin Console \.xml/);
+    c.rti.files.admin_console = "aaaa";
+    expect(validateChoices(new Set(["rti"]), c)["rti.upload"]).toMatch(/Monitor session \(\.ser\)/);
+    c.rti.files.monitor = "deadbeef";
     expect(validateChoices(new Set(["rti"]), c)).toEqual({});
     expect(buildOptions(new Set(["rti"]), c)).toEqual({
-      rti: { mode: "import", artifact: "monitor", upload_id: "deadbeef" },
+      rti: { mode: "import", files: { admin_console: "aaaa", monitor: "deadbeef" } },
     });
   });
 
