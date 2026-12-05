@@ -24,6 +24,7 @@ Off unless PROMETHEUS_TSDB_HOSTPATH and PROMETHEUS_TSDB_PROMETHEUS_URL are set
 (the latter's Prometheus needs --web.enable-admin-api).
 """
 import json
+import logging
 import re
 import shlex
 
@@ -32,6 +33,8 @@ import httpx
 from app.collectors import k8s
 from app.collectors.base import Collector, CollectorResult, PluginConfigError, PluginError
 from app.config import settings
+
+log = logging.getLogger(__name__)
 
 # compressor -> (file extension, shell command reading stdin -> stdout).
 # {level} is filled from settings; both tools ship in the netshoot image.
@@ -55,8 +58,12 @@ _COMPRESSORS = {
 # A pipe's exit status is only its LAST command's, so `tar | comp` would let a
 # failing tar be masked by a successful compressor and promote a truncated
 # archive to the final name. So tar's own exit is captured via a side file and
-# checked against the compressor's: tar exit 0/1 is success/benign, >=2 is a real
-# failure; the compressor must exit 0. Only a clean run renames .part to final.
+# checked against the compressor's. Both must exit 0: a snapshot is immutable, so
+# even tar's "file changed as we read it" (exit 1) means something is wrong and
+# the archive must not be advertised as complete. Only a clean run renames .part
+# to final.
+_SNAPSHOT_NAME = re.compile(r"[0-9A-Za-z][0-9A-Za-z_.-]{0,127}")
+
 _EXPORT_SH = r"""
 set -e
 SNAP=__SNAP__
@@ -67,7 +74,7 @@ mkdir -p "$(dirname "$OUT")"
 rm -f "$TMP" "$TMP.rc"
 [ -d "$SRC" ] || { echo "snapshot $SNAP not found at $SRC" >&2; exit 2; }
 clean() { rm -rf "$SRC" 2>/dev/null || true; }   # drop the snapshot (hardlinks; live data untouched)
-SEL=$(ls -d "$SRC"/[0-9A-Z]* 2>/dev/null)
+SEL=$(ls -d "$SRC"/[0-9A-Z]* 2>/dev/null || true)   # no match is exit 2: under set -e that must not end the script
 if [ -z "$SEL" ]; then echo "snapshot has no blocks" >&2; clean; exit 7; fi
 NEED=$(du -sck $SEL 2>/dev/null | tail -1 | awk '{print $1}')
 AVAIL=$(df -Pk "$(dirname "$OUT")" | awk 'NR==2{print $4}')
@@ -86,8 +93,8 @@ COMP_RC=$?
 set -e
 TAR_RC=$(cat "$TMP.rc" 2>/dev/null || echo 2)
 rm -f "$TMP.rc"
-if [ "$COMP_RC" -ne 0 ]; then echo "export failed: compressor exited $COMP_RC" >&2; clean; exit 5; fi
-if [ "$TAR_RC" -gt 1 ]; then echo "export failed: tar exited $TAR_RC (read incomplete)" >&2; clean; exit 6; fi
+if [ "$COMP_RC" -ne 0 ]; then echo "export failed: compressor exited $COMP_RC" >&2; rm -f "$TMP"; clean; exit 5; fi
+if [ "$TAR_RC" -ne 0 ]; then echo "export failed: tar exited $TAR_RC (read incomplete)" >&2; rm -f "$TMP"; clean; exit 6; fi
 mv "$TMP" "$OUT"
 clean
 echo "exported $(du -h "$OUT" 2>/dev/null | cut -f1) from snapshot $SNAP"
@@ -164,7 +171,13 @@ class PrometheusTsdbCollector(Collector):
                 f"prometheus_tsdb: snapshot not created ({detail})",
                 safe_reason="Prometheus would not take a snapshot "
                             "(its admin API may be disabled).")
-        return str(name)
+        name = str(name)
+        if not _SNAPSHOT_NAME.fullmatch(name):
+            # The name ends up in `rm -rf /snaps/<name>`: never let it be a path.
+            raise PluginError(
+                f"prometheus_tsdb: unexpected snapshot name {name!r}",
+                safe_reason="Prometheus returned a snapshot name we cannot use safely.")
+        return name
 
     def _export_script(self, out_path: str, cap_kb: int, comp_cmd: str, snap: str) -> str:
         return (_EXPORT_SH
@@ -172,6 +185,56 @@ class PrometheusTsdbCollector(Collector):
                 .replace("__OUT__", shlex.quote(out_path))
                 .replace("__CAP_KB__", str(cap_kb))
                 .replace("__COMP__", comp_cmd))
+
+    def _create_pod(self, name: str, command: list[str], deadline_s: int) -> None:
+        self._runner.create(
+            name=name, tool=self.name, job_id=self.job_id,
+            image=settings.prometheus_tsdb_image or settings.netshoot_image,
+            command=command,
+            deadline_s=deadline_s, limits=self.limits,
+            run_as_user=settings.prometheus_tsdb_tsdb_uid,   # owns the TSDB -> reads + deletes its snapshot, no root/caps
+            fs_group=settings.prometheus_tsdb_output_gid,    # lets the non-root process write the archive to the data PVC
+            extra_volumes=(
+                {"name": "snaps", "hostPath": {
+                    "path": self._snapshots_hostpath(), "type": "Directory"}},
+                {"name": "tsdb-out", "persistentVolumeClaim": {
+                    "claimName": settings.prometheus_tsdb_data_pvc}},
+            ),
+            extra_mounts=(
+                # rw, but scoped to the snapshots dir -- never the live blocks.
+                {"name": "snaps", "mountPath": "/snaps"},
+                {"name": "tsdb-out", "mountPath": settings.prometheus_tsdb_data_mount},
+            ),
+        )
+
+    def _drop_snapshot(self, snap: str) -> bool:
+        """Remove the snapshot after a failed export. The export pod is deleted
+        first (it may still be running the script); then a short-lived pod with
+        the same non-root identity and snapshots mount removes the directory and
+        checks it is gone. Returns True only when that is confirmed."""
+        try:
+            self.cleanup()
+        except Exception:
+            log.warning("prometheus_tsdb: could not delete the export pod before removing snapshot %s", snap)
+        pod = k8s.pod_name(self.name + "-rm", self.job_id)
+        runner = self._runner or self._make_runner()
+        self._runner = runner
+        path = shlex.quote(f"/snaps/{snap}")
+        try:
+            self._create_pod(pod, ["sleep", "180"], 240)
+            runner.wait_running(pod, settings.tool_pod_start_timeout_seconds)
+            res = runner.exec(pod, ["sh", "-c", f"rm -rf {path}; [ ! -e {path} ]"], 120)
+            ok = res.exit_code == 0
+        except Exception as e:     # noqa: BLE001 - reported to the caller, which names the snapshot
+            log.warning("prometheus_tsdb: snapshot %s cleanup failed: %s", snap, e)
+            ok = False
+        try:
+            runner.delete(pod)
+        except Exception:
+            log.warning("prometheus_tsdb: could not delete snapshot cleanup pod %s", pod)
+        if not ok:
+            log.error("prometheus_tsdb: snapshot %s left on the node", snap)
+        return ok
 
     def run(self, target_ip: str) -> CollectorResult:
         out_dir = self.require_output_dir()
@@ -196,44 +259,38 @@ class PrometheusTsdbCollector(Collector):
         # 2) A NON-root pod (the TSDB's own uid, no capabilities) tars the
         # snapshot's blocks into the backend's data volume, then deletes the
         # snapshot. The rw mount is scoped to the snapshots dir, never the live
-        # blocks. (If the pod never starts, the snapshot is left behind -- rare,
-        # hard-linked so near-zero space, and removable by hand.)
-        self._runner = self._make_runner()
-        self._pod = k8s.pod_name(self.name, self.job_id)    # set first, so cleanup() finds it
-        self._runner.create(
-            name=self._pod, tool=self.name, job_id=self.job_id,
-            image=settings.prometheus_tsdb_image or settings.netshoot_image,
-            command=["sleep", str(timeout + 120)],
-            deadline_s=timeout + 180, limits=self.limits,
-            run_as_user=settings.prometheus_tsdb_tsdb_uid,   # owns the TSDB -> reads + deletes its snapshot, no root/caps
-            fs_group=settings.prometheus_tsdb_output_gid,    # lets the non-root process write the archive to the data PVC
-            extra_volumes=(
-                {"name": "snaps", "hostPath": {
-                    "path": self._snapshots_hostpath(), "type": "Directory"}},
-                {"name": "tsdb-out", "persistentVolumeClaim": {
-                    "claimName": settings.prometheus_tsdb_data_pvc}},
-            ),
-            extra_mounts=(
-                # rw, but scoped to the snapshots dir -- never the live blocks.
-                {"name": "snaps", "mountPath": "/snaps"},
-                {"name": "tsdb-out", "mountPath": settings.prometheus_tsdb_data_mount},
-            ),
-        )
-        self._runner.wait_running(self._pod, settings.tool_pod_start_timeout_seconds)
+        # blocks. The script only removes the snapshot on the paths it reaches,
+        # so ANY failure from here on (pod creation, scheduling, exec, timeout)
+        # goes through _drop_snapshot, and a snapshot that cannot be removed is
+        # named in the error rather than left behind silently.
+        try:
+            self._runner = self._make_runner()
+            self._pod = k8s.pod_name(self.name, self.job_id)    # set first, so cleanup() finds it
+            self._create_pod(self._pod, ["sleep", str(timeout + 120)], timeout + 180)
+            self._runner.wait_running(self._pod, settings.tool_pod_start_timeout_seconds)
 
-        script = self._export_script(str(artifact), cap_kb, comp_cmd, snap)
-        res = self._runner.exec(self._pod, ["sh", "-c", script], timeout)
-        if res.exit_code != 0:
-            reason = {2: "The Prometheus snapshot could not be found.",
-                      3: "The Prometheus data volume did not have room for the export.",
-                      4: "The Prometheus database is larger than the configured export limit.",
-                      5: "The Prometheus export could not be compressed.",
-                      6: "The Prometheus database could not be read in full.",
-                      7: "The Prometheus snapshot contained no data."}.get(
-                          res.exit_code, "Could not export the Prometheus database.")
-            raise PluginError(
-                f"prometheus_tsdb export failed (exit {res.exit_code}): {res.stderr[-500:]}",
-                safe_reason=reason)
+            script = self._export_script(str(artifact), cap_kb, comp_cmd, snap)
+            res = self._runner.exec(self._pod, ["sh", "-c", script], timeout)
+            if res.exit_code != 0:
+                reason = {2: "The Prometheus snapshot could not be found.",
+                          3: "The Prometheus data volume did not have room for the export.",
+                          4: "The Prometheus database is larger than the configured export limit.",
+                          5: "The Prometheus export could not be compressed.",
+                          6: "The Prometheus database could not be read in full.",
+                          7: "The Prometheus snapshot contained no data."}.get(
+                              res.exit_code, "Could not export the Prometheus database.")
+                raise PluginError(
+                    f"prometheus_tsdb export failed (exit {res.exit_code}): {res.stderr[-500:]}",
+                    safe_reason=reason)
+        except BaseException as e:
+            if not self._drop_snapshot(snap):
+                left = (f" The Prometheus snapshot {snap} could not be removed and is still on the "
+                        f"node (under the snapshots directory); delete it by hand.")
+                raise PluginError(
+                    f"{e}; snapshot {snap} left behind",
+                    safe_reason=(getattr(e, "safe_reason", None) or "Could not export the Prometheus database.") + left,
+                ) from e
+            raise
 
         # The pod wrote to the backend's own PVC, so the file is here now.
         if not artifact.exists() or artifact.stat().st_size == 0:
