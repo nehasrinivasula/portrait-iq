@@ -221,6 +221,27 @@ class Settings(BaseSettings):
     # tar + compress of a multi-GB TSDB can take many minutes.
     prometheus_tsdb_timeout_seconds: int = 3600
 
+    # -- TSDB viewer (SCRUM-131) -------------------------------------------
+    # An exported prometheus_tsdb archive can't be read by Grafana directly, so
+    # the viewer runs a short-lived pod with a throwaway Prometheus replaying the
+    # extracted blocks plus a provisioned Grafana, and the backend reverse-proxies
+    # that Grafana to the app's own origin. Off unless enabled: the viewer images
+    # must be imported to the node first (air-gapped: imagePullPolicy Never).
+    tsdb_viewer_enabled: bool = False
+    tsdb_viewer_prometheus_image: str = "prom/prometheus:v3.5.0"   # match the lab server (block format)
+    tsdb_viewer_grafana_image: str = "grafana/grafana:12.3.0"      # match the lab Grafana
+    # Init container that extracts the archive into the pod's emptyDir; empty
+    # uses netshoot_image (has tar + gzip + zstd).
+    tsdb_viewer_init_image: str = ""
+    # The pod auto-exits after this long so a forgotten viewer can't hold memory
+    # on the MiniEdge; the backend also tears it down on stop / a new view.
+    tsdb_viewer_deadline_seconds: int = 3600
+    # Memory caps for the replay pod (MiniEdge is tight: one viewer at a time).
+    tsdb_viewer_prometheus_mem_mb: int = 2048
+    tsdb_viewer_grafana_mem_mb: int = 512
+    # Sub-path the backend serves the proxied Grafana under; the FE iframes this.
+    tsdb_viewer_route_prefix: str = "/api/tsdb-view"
+
     class Config:
         env_file = ".env"
 
