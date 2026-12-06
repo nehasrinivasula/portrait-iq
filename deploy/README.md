@@ -25,7 +25,7 @@ this repo, Jira or Slack.** Logins live in the team password manager.
 | Container runtime | containerd under k3s (`IMPORT_CMD = k3s ctr images import -`) |
 | Portrait namespace | `pm` (Log Export service `axone-log-export-tcp`, port 9200) |
 | Our namespace | `portrait-iq` (created and removed by `make deploy` / `make undeploy`) |
-| Our web page | `http://192.168.0.3:30080/docs` once deployed |
+| Our web page | `http://192.168.0.3:30080` once deployed (nginx serves the app; `/docs` still proxies the API docs) |
 | Diags page (Portrait UI) | `https://192.168.0.3/portrait/diags` (Portrait login required) |
 
 Log Export API facts (tested Oct 2026): no login needed, request times are UTC

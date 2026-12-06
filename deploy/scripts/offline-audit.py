@@ -18,7 +18,10 @@ from urllib.parse import urlparse
 
 REMOTE = re.compile(r"^(?:https?:)?//", re.I)
 JS_NETWORK_URL = re.compile(
-    r"\b(?:fetch|WebSocket|EventSource|import|URL|sendBeacon)\s*\(\s*['\"]((?:https?:)?//[^'\"]+)", re.I)
+    r"(?:\b(?:fetch|WebSocket|EventSource|Worker|SharedWorker|importScripts|import|URL|sendBeacon|"
+    r"axios\.(?:get|post|put|delete|request))|\.open)\s*\(\s*['\"`]((?:https?:)?//[^'\"`]+)", re.I)
+JS_IMPORT_URL = re.compile(r"\bimport\s+(?:[^;\n]*?\sfrom\s+)?['\"]((?:https?:)?//[^'\"]+)", re.I)
+JS_XHR_URL = re.compile(r"\.open\s*\(\s*['\"`][^'\"`]+['\"`]\s*,\s*['\"`]((?:https?:)?//[^'\"`]+)", re.I)
 CSS_URL = re.compile(r"url\(\s*['\"]?([^)'\"]+)", re.I)
 CSS_IMPORT = re.compile(r"@import\s+['\"]([^'\"]+)", re.I)
 RESOURCE_ATTRS = {"src", "poster", "data"}
@@ -56,7 +59,7 @@ class AssetReferences(HTMLParser):
 
     def handle_data(self, data: str) -> None:
         if self.inline_tag == "script":
-            self.refs.extend(JS_NETWORK_URL.findall(data))
+            self.refs.extend(JS_NETWORK_URL.findall(data) + JS_IMPORT_URL.findall(data) + JS_XHR_URL.findall(data))
         elif self.inline_tag == "style":
             self.refs.extend(CSS_URL.findall(data) + CSS_IMPORT.findall(data))
 
@@ -76,12 +79,20 @@ def asset_violations(dist: Path) -> list[str]:
             css = path.read_text(encoding="utf-8")
             refs = CSS_URL.findall(css) + CSS_IMPORT.findall(css)
         elif path.suffix in {".js", ".mjs"}:
-            refs = JS_NETWORK_URL.findall(path.read_text(encoding="utf-8"))
+            js = path.read_text(encoding="utf-8")
+            refs = JS_NETWORK_URL.findall(js) + JS_IMPORT_URL.findall(js) + JS_XHR_URL.findall(js)
         else:
             continue
         for ref in refs:
             if REMOTE.match(ref):
-                host = urlparse(ref if not ref.startswith("//") else "https:" + ref).hostname or "(missing host)"
+                if "${" in ref:
+                    continue  # runtime-composed URL: the HAR must establish its destination
+                try:
+                    host = urlparse(ref if not ref.startswith("//") else "https:" + ref).hostname or "(missing host)"
+                except ValueError:
+                    host = "(invalid host)"
+                if host != "(invalid host)" and is_internal(host, set()):
+                    continue
                 bad.append(f"{path.relative_to(dist)}: {host}")
     return bad
 
@@ -142,6 +153,24 @@ def source_violations(registry: str, base_image: str, apt_url: str,
     return bad
 
 
+def image_source_violations(registry: str, images: list[str], npm_url: str,
+                            allowed: set[str]) -> list[str]:
+    """Validate additional image and npm inputs before an offline Docker build."""
+    host = urlparse("//" + registry).hostname or ""
+    bad = []
+    if not host or not is_internal(host, allowed):
+        bad.append("registry host is not an approved internal host")
+    for image in images:
+        if not image.startswith(registry + "/"):
+            bad.append("image is outside the approved registry")
+    if npm_url:
+        parsed = urlparse(npm_url)
+        if (parsed.scheme not in ("http", "https") or not parsed.hostname
+                or parsed.username or parsed.password or not is_internal(parsed.hostname, allowed)):
+            bad.append("npm registry has credentials or is not an approved internal host")
+    return bad
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -158,6 +187,11 @@ def main() -> int:
     sources.add_argument("--netshoot-image", default="")
     sources.add_argument("--allow-host", action="append", default=[], help="extra approved internal hostname")
     sources.add_argument("--allow-hosts", default="", help="comma-separated approved internal hostnames")
+    images = sub.add_parser("image-sources", help="validate offline frontend/viewer image and npm sources")
+    images.add_argument("--registry", required=True)
+    images.add_argument("--image", action="append", required=True)
+    images.add_argument("--npm-url", default="")
+    images.add_argument("--allow-hosts", default="")
     args = parser.parse_args()
     try:
         if args.command == "assets":
@@ -170,7 +204,7 @@ def main() -> int:
             for host, count in sorted(seen.items()):
                 print(f"{host}: {count} request(s){' — PUBLIC' if host in bad else ''}")
             print(f"Runtime audit: {'FAIL' if bad else 'PASS'} ({sum(bad.values())} public requests)")
-        else:
+        elif args.command == "sources":
             bad = source_violations(args.registry, args.base_image, args.apt_url,
                                     args.pip_url, args.netshoot_image,
                                     {h.strip().lower().rstrip('.') for h in
@@ -178,6 +212,13 @@ def main() -> int:
             for item in bad:
                 print(item)
             print(f"Build-source audit: {'FAIL' if bad else 'PASS'}")
+        else:
+            bad = image_source_violations(args.registry, args.image, args.npm_url,
+                                          {h.strip().lower().rstrip('.') for h in
+                                           args.allow_hosts.split(',') if h.strip()})
+            for item in bad:
+                print(item)
+            print(f"Image-source audit: {'FAIL' if bad else 'PASS'}")
         return 1 if bad else 0
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
         print(f"Audit could not run: {type(exc).__name__}: {exc}", file=sys.stderr)

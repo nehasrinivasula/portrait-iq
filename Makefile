@@ -34,8 +34,14 @@ NODE_PORT     ?= 30080
 TSHARK_LIVE_CAPTURE ?= false
 GRAFANA_BASE_URL ?=#  in-cluster Grafana for the system-health collector (SCRUM-105); empty = off
 PROMETHEUS_TSDB_HOSTPATH ?=#  node path to the Prometheus data dir for the TSDB export (SCRUM-105); empty = off
+TSDB_VIEWER ?= false#  true to enable viewing an exported TSDB in Grafana (SCRUM-131); needs `make tool-images`
+PROMETHEUS_TSDB_URL ?=#  in-cluster Prometheus for the TSDB snapshot admin API (SCRUM-105); needs --web.enable-admin-api
 RTI ?= false
 RTI_IMAGE ?= docker-axone-all/axone-umf-rtitools:branch-latest
+# The web pod serves downloads from this node hostPath; `make rti-tools-image`
+# exports the RTI tools image here so FEs can pull it from /downloads (SCRUM-123).
+RTI_TOOLS_PATH ?= /opt/portrait-iq-tools
+CTR_EXPORT     ?= k3s ctr -n k8s.io images export   # node runtime's "export <file> <ref>"; the images the cluster runs live in the k8s.io namespace
 # The -WithWAN QoS carries the umfwan_server_* profiles the collector drives
 # over Real-Time WAN. Empty would fall back to the image's default QoS.
 RTI_QOS_FILE ?= /opt/axone-tools/qos/MDH-tools-RTIAdminConsole-WithWAN.xml
@@ -57,8 +63,14 @@ PIP_INDEX_URL ?=
 # a distinct tag when the base image or mirror contents change.
 OFFLINE_REGISTRY ?=
 OFFLINE_IMAGE_TAG ?=
+OFFLINE_FRONTEND_TAG ?=
 OFFLINE_NETSHOOT_IMAGE ?=
 OFFLINE_TSHARK_IMAGE ?=
+OFFLINE_NODE_IMAGE ?=
+OFFLINE_NGINX_IMAGE ?=
+OFFLINE_NPM_REGISTRY ?=
+OFFLINE_PROM_IMAGE ?=
+OFFLINE_GRAFANA_IMAGE ?=
 OFFLINE_ALLOWED_HOSTS ?=# comma-separated extra internal DNS names for apt/pip/registry
 # A content hash of exactly what the backend image is built from (the Dockerfile
 # and the files it COPYs: requirements.txt and app/). A changed image gets a new
@@ -67,6 +79,10 @@ OFFLINE_ALLOWED_HOSTS ?=# comma-separated extra internal DNS names for apt/pip/r
 # frontend/docs change, or an edit to backend/tests/ -- never forces a rollout.
 # See deploy/scripts/image-tag.sh; tested in backend/tests/test_image_tag.py.
 TAG           := $(shell deploy/scripts/image-tag.sh backend)
+# The web (nginx SPA) image is tagged from the frontend's own content, so a
+# frontend-only change rolls the web pod but not the backend (and vice versa).
+FRONTEND_IMAGE_NAME ?= portrait-iq-web
+FRONTEND_TAG        := $(shell deploy/scripts/image-tag.sh frontend)
 BUILD_DIR     := dist
 BUNDLE_DIR    := $(BUILD_DIR)/remote
 
@@ -78,9 +94,10 @@ REMOTE        := $(SSH) -t $(NODE) $(REMOTE_SUDO) sh $(REMOTE_DIR)/remote.sh
 require = $(if $(strip $($(1))),,$(error $(1) is not set. Add it to deploy/lab.mk (see deploy/lab.mk.example) or pass $(1)=...))
 
 .DEFAULT_GOAL := help
+.PHONY: rti-tools-image
 .PHONY: help setup test dev dev-nocluster image image-save image-load secrets deploy pod-check \
-        status logs api-check undeploy clean-images clean render bundle ship tool-images \
-        offline-image offline-tool-images offline-audit
+        status logs api-check undeploy clean-images clean render bundle ship tool-images viewer-images frontend-image \
+        offline-image offline-tool-images offline-frontend-image offline-viewer-images offline-audit
 
 help:  ## List targets
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -120,6 +137,19 @@ image-save: image  ## Save the image to dist/images/ for copying to the lab
 	gzip -f $(BUILD_DIR)/images/$(IMAGE_NAME)-$(TAG).tar
 	@ls -lh $(BUILD_DIR)/images/
 
+# The web (nginx SPA) image: built from frontend/, saved next to the backend
+# image so image-load copies it too. render fills __FRONTEND_IMAGE__ from the ref.
+frontend-image:  ## Build + save the web (nginx SPA) image into dist/images/
+	$(call require,PLATFORM)
+	docker buildx build --platform $(PLATFORM) --build-arg "NODE_IMAGE=$(NODE_IMAGE)" \
+		--build-arg "NGINX_IMAGE=$(NGINX_IMAGE)" --build-arg "NPM_REGISTRY=$(NPM_REGISTRY)" \
+		-t $(FRONTEND_IMAGE_NAME):$(FRONTEND_TAG) --load frontend
+	@mkdir -p $(BUILD_DIR)/images && rm -f $(BUILD_DIR)/images/$(FRONTEND_IMAGE_NAME)-*.tar.gz
+	docker save --platform $(PLATFORM) -o $(BUILD_DIR)/images/$(FRONTEND_IMAGE_NAME)-$(FRONTEND_TAG).tar $(FRONTEND_IMAGE_NAME):$(FRONTEND_TAG)
+	gzip -f $(BUILD_DIR)/images/$(FRONTEND_IMAGE_NAME)-$(FRONTEND_TAG).tar
+	@mkdir -p $(BUILD_DIR) && echo $(FRONTEND_IMAGE_NAME):$(FRONTEND_TAG) > $(BUILD_DIR)/frontend-image.ref
+	@ls -lh $(BUILD_DIR)/images/
+
 # docker save writes to a file, not a pipe, so a failed save stops make
 # instead of leaving an empty .tar.gz; --platform because a pulled image is
 # only present for one CPU type (saving all of them fails).
@@ -129,6 +159,12 @@ image-save: image  ## Save the image to dist/images/ for copying to the lab
 # changes; delete dist/images/tool-*.tar.gz afterwards to stop re-copying them.
 NETSHOOT_IMAGE ?= nicolaka/netshoot:v0.13
 TSHARK_IMAGE   ?= portrait-iq-tshark:0.1
+# TSDB viewer images (SCRUM-131): version-matched to the lab so the blocks replay.
+TSDB_VIEWER_PROM_IMAGE    ?= prom/prometheus:v3.5.0
+TSDB_VIEWER_GRAFANA_IMAGE ?= grafana/grafana:12.3.0
+NODE_IMAGE ?= node:22-alpine
+NGINX_IMAGE ?= nginx:1.27.3-alpine
+NPM_REGISTRY ?=
 
 tool-images:  ## Pull/build the Netshoot and tshark tool images into dist/images/
 	$(call require,PLATFORM)
@@ -176,6 +212,50 @@ offline-audit:  ## Build the frontend and check its assets for public URLs
 	cd frontend && npm run build
 	$(PYTHON) deploy/scripts/offline-audit.py assets frontend/dist
 
+offline-frontend-image:  ## Build + save the SPA image from an internal npm registry and images
+	$(call require,PLATFORM)
+	$(call require,OFFLINE_REGISTRY)
+	$(call require,OFFLINE_FRONTEND_TAG)
+	$(call require,OFFLINE_NODE_IMAGE)
+	$(call require,OFFLINE_NGINX_IMAGE)
+	$(call require,OFFLINE_NPM_REGISTRY)
+	@$(PYTHON) deploy/scripts/offline-audit.py image-sources --registry "$(OFFLINE_REGISTRY)" \
+		--image "$(OFFLINE_NODE_IMAGE)" --image "$(OFFLINE_NGINX_IMAGE)" \
+		--npm-url "$(OFFLINE_NPM_REGISTRY)" --allow-hosts "$(OFFLINE_ALLOWED_HOSTS)"
+	@$(MAKE) --no-print-directory frontend-image NODE_IMAGE="$(OFFLINE_NODE_IMAGE)" \
+		NGINX_IMAGE="$(OFFLINE_NGINX_IMAGE)" NPM_REGISTRY="$(OFFLINE_NPM_REGISTRY)" \
+		FRONTEND_TAG="$(OFFLINE_FRONTEND_TAG)"
+
+offline-viewer-images:  ## Save Prometheus, Grafana and Netshoot from approved internal images
+	$(call require,PLATFORM)
+	$(call require,OFFLINE_REGISTRY)
+	$(call require,OFFLINE_PROM_IMAGE)
+	$(call require,OFFLINE_GRAFANA_IMAGE)
+	$(call require,OFFLINE_NETSHOOT_IMAGE)
+	@$(PYTHON) deploy/scripts/offline-audit.py image-sources --registry "$(OFFLINE_REGISTRY)" \
+		--image "$(OFFLINE_PROM_IMAGE)" --image "$(OFFLINE_GRAFANA_IMAGE)" \
+		--image "$(OFFLINE_NETSHOOT_IMAGE)" --allow-hosts "$(OFFLINE_ALLOWED_HOSTS)"
+	@$(MAKE) --no-print-directory viewer-images \
+		TSDB_VIEWER_PROM_IMAGE="$(OFFLINE_PROM_IMAGE)" \
+		TSDB_VIEWER_GRAFANA_IMAGE="$(OFFLINE_GRAFANA_IMAGE)" NETSHOOT_IMAGE="$(OFFLINE_NETSHOOT_IMAGE)"
+
+# TSDB viewer images (SCRUM-131): Prometheus + Grafana, version-matched to the
+# lab. Standalone (no tshark-branch guard) and includes netshoot (the viewer's
+# extract init container) so it is self-sufficient. image-load copies them too.
+viewer-images:  ## Pull the TSDB-viewer images (Prometheus, Grafana, netshoot) into dist/images/
+	$(call require,PLATFORM)
+	@mkdir -p $(BUILD_DIR)/images
+	docker pull --platform $(PLATFORM) $(TSDB_VIEWER_PROM_IMAGE)
+	docker save --platform $(PLATFORM) -o $(BUILD_DIR)/images/tool-prometheus.tar $(TSDB_VIEWER_PROM_IMAGE)
+	gzip -f $(BUILD_DIR)/images/tool-prometheus.tar
+	docker pull --platform $(PLATFORM) $(TSDB_VIEWER_GRAFANA_IMAGE)
+	docker save --platform $(PLATFORM) -o $(BUILD_DIR)/images/tool-grafana.tar $(TSDB_VIEWER_GRAFANA_IMAGE)
+	gzip -f $(BUILD_DIR)/images/tool-grafana.tar
+	docker pull --platform $(PLATFORM) $(NETSHOOT_IMAGE)
+	docker save --platform $(PLATFORM) -o $(BUILD_DIR)/images/tool-netshoot.tar $(NETSHOOT_IMAGE)
+	gzip -f $(BUILD_DIR)/images/tool-netshoot.tar
+	@ls -lh $(BUILD_DIR)/images/
+
 # Loads EVERY .tar.gz in dist/images/, so plugin images (SCRUM-39) only need
 # to be saved there; this target does not change.
 image-load:  ## Copy dist/images/*.tar.gz to the node and import them
@@ -187,10 +267,30 @@ image-load:  ## Copy dist/images/*.tar.gz to the node and import them
 	$(REMOTE) load-images
 
 # Sub-makes rather than prerequisites, so the order holds even under make -j.
-ship:  ## Build and save the image, then copy and import it on the node
+ship:  ## Build and save the backend + web images, then copy and import them on the node
 	@$(MAKE) --no-print-directory image-save
+	@$(MAKE) --no-print-directory frontend-image
 	@$(MAKE) --no-print-directory image-load
-	@echo "Image $$(cat $(BUILD_DIR)/image.ref) is on the node. Run make deploy to use it."
+	@echo "Images $$(cat $(BUILD_DIR)/image.ref) + $$(cat $(BUILD_DIR)/frontend-image.ref) are on the node. Run make deploy to use them."
+
+# Export GE's RTI tools image (~10 GB) onto the node's downloads dir, so the web
+# pod serves it at /downloads/rti-tools.tar (behind a login ticket) for field
+# engineers (SCRUM-123). The image must already be in the node's container runtime
+# under RTI_IMAGE's exact ref (check with `k3s ctr -n k8s.io images ls`); re-run
+# when it changes.
+#
+# The export goes to a private temp file and is only renamed onto rti-tools.tar
+# once it is complete and the tar reads end to end, so a download never sees a
+# half-written file and a failed run leaves the previous good image in place.
+# nginx serves only the exact name rti-tools.tar, never the temp file.
+#
+# The remote command is wrapped in single quotes so it survives SSH re-parsing as
+# one `sh -c` argument -- otherwise `sudo -i sh -c "a && b"` splits and only `a` runs.
+# To check the result afterwards: `ls -l $(RTI_TOOLS_PATH)/rti-tools.tar` on the node
+# (size ~10 GB) and `tar -tf` it; the web pod's /downloads link needs a signed-in ticket.
+rti-tools-image:
+	$(call require,RTI_IMAGE)
+	$(SSH) -t $(NODE) $(REMOTE_SUDO) sh -c "'set -e; D=$(RTI_TOOLS_PATH); T=\$$D/.rti-tools.tar.part; mkdir -p \$$D; rm -f \$$T; trap \"rm -f \$$T\" EXIT; echo exporting $(RTI_IMAGE), large, please wait...; $(CTR_EXPORT) \$$T $(RTI_IMAGE); test -s \$$T; echo verifying the archive...; tar -tf \$$T >/dev/null; mv -f \$$T \$$D/rti-tools.tar; trap - EXIT; ls -lh \$$D/rti-tools.tar'"
 
 # --- Lab ------------------------------------------------------------------
 
@@ -202,12 +302,18 @@ render:
 	@printf "NAMESPACE='%s'\nIMPORT_CMD='%s'\nTAG_CMD='%s'\nIMAGE_ALIAS_PREFIX='%s'\nLOG_EXPORT_URL='%s'\nLOG_EXPORT_SERVICE='%s'\nAPI_CHECK_HOUR='%s'\nPORTRAIT_NAMESPACE='%s'\n" \
 		"$(NAMESPACE)" "$(IMPORT_CMD)" "$(TAG_CMD)" "$(IMAGE_ALIAS_PREFIX)" "$(LOG_EXPORT_URL)" "$(LOG_EXPORT_SERVICE)" "$(API_CHECK_HOUR)" "$(LOG_EXPORT_NAMESPACE)" > $(BUNDLE_DIR)/config.env
 	@image=$$(cat $(BUILD_DIR)/image.ref 2>/dev/null || echo "$(IMAGE_NAME):unbuilt"); \
+	fimage=$$(cat $(BUILD_DIR)/frontend-image.ref 2>/dev/null || echo "$(FRONTEND_IMAGE_NAME):unbuilt"); \
 	for f in deploy/k8s/*.yaml; do \
-		sed -e "s|__IMAGE__|$$image|" -e "s|__LOG_EXPORT_URL__|$(LOG_EXPORT_URL)|" \
+		sed -e "s|__IMAGE__|$$image|" -e "s|__FRONTEND_IMAGE__|$$fimage|" -e "s|__RTI_TOOLS_PATH__|$(RTI_TOOLS_PATH)|" -e "s|__LOG_EXPORT_URL__|$(LOG_EXPORT_URL)|" \
 		    -e "s|__NODE_PORT__|$(NODE_PORT)|" -e "s|__NAMESPACE__|$(NAMESPACE)|" \
 		    -e "s|__TSHARK_LIVE_CAPTURE__|$(TSHARK_LIVE_CAPTURE)|" \
+		    -e "s|__TSDB_VIEWER__|$(TSDB_VIEWER)|" \
+		    -e "s|__NETSHOOT_IMAGE__|$(NETSHOOT_IMAGE)|" -e "s|__TSHARK_IMAGE__|$(TSHARK_IMAGE)|" \
+		    -e "s|__TSDB_VIEWER_PROM_IMAGE__|$(TSDB_VIEWER_PROM_IMAGE)|" \
+		    -e "s|__TSDB_VIEWER_GRAFANA_IMAGE__|$(TSDB_VIEWER_GRAFANA_IMAGE)|" \
 		    -e "s|__GRAFANA_BASE_URL__|$(GRAFANA_BASE_URL)|" \
 		    -e "s|__PROMETHEUS_TSDB_HOSTPATH__|$(PROMETHEUS_TSDB_HOSTPATH)|" \
+		    -e "s|__PROMETHEUS_TSDB_URL__|$(PROMETHEUS_TSDB_URL)|" \
 		    -e "s|__DIAGNOSTICS_NAMESPACES__|$(DIAGNOSTICS_NAMESPACES)|" \
 		    -e "s|__RTI__|$(RTI)|" -e "s|__RTI_IMAGE__|$(RTI_IMAGE)|" -e "s|__RTI_QOS_FILE__|$(RTI_QOS_FILE)|" -e "s|__RTI_PEER__|$(RTI_PEER)|" -e "s|__RTI_SECURITY_SECRET__|$(RTI_SECURITY_SECRET)|" -e "s|__RTI_SDDS_DIR__|$(RTI_SDDS_DIR)|" "$$f" > $(BUNDLE_DIR)/k8s/$$(basename $$f); \
 	done

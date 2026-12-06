@@ -3,10 +3,9 @@
 
 export { validateTargetIp } from "../../validation";
 
-/** Each live tool's length limits (tshark.py: 5 to 900 s; rti.py: 10 to 300 s). */
+/** tshark's capture length limits (tshark.py: 5 to 900 s). */
 export interface DurationLimits { min: number; max: number }
 export const TSHARK_DURATION: DurationLimits = { min: 5, max: 900 };
-export const RTI_DURATION: DurationLimits = { min: 10, max: 300 };
 export const DURATION_PRESETS = [
   { s: 30, label: "30 sec" },
   { s: 60, label: "1 min" },
@@ -14,17 +13,6 @@ export const DURATION_PRESETS = [
   { s: 900, label: "15 min" },
 ] as const;
 export const TSHARK_DEFAULT_S = 60;
-export const RTI_DEFAULT_S = 30;
-export const RTI_DOMAINS = [7, 12, 13] as const;
-
-/** Prometheus TSDB export range: the whole database, or a recent window. */
-export const TSDB_SCOPES = [
-  { id: "full", label: "Full database" },
-  { id: "7d", label: "Last 7 days" },
-  { id: "24h", label: "Last 24 hours" },
-] as const;
-export type TsdbScope = (typeof TSDB_SCOPES)[number]["id"];
-export const TSDB_DEFAULT_SCOPE: TsdbScope = "full";
 
 /** Named capture filters the backend expands (docs/plugins-api.md). */
 export const TSHARK_PRESETS = [
@@ -34,6 +22,16 @@ export const TSHARK_PRESETS = [
   { id: "rti_view_pod", label: "RTI view pod", hint: "Domain 13" },
 ] as const;
 export type TsharkPresetId = (typeof TSHARK_PRESETS)[number]["id"];
+
+/** RTI import mode (SCRUM-123): the two GUI exports the operator uploads. Both go
+ * in one box and the server works out which is which (POST /api/uploads/rti). */
+export const RTI_ARTIFACTS = [
+  { id: "admin_console", accept: ".xml", label: "Admin Console export (.xml)",
+    how: "RTI Admin Console ▸ File ▸ Export Discovery Data" },
+  { id: "monitor", accept: ".ser", label: "RTI Monitor session (.ser)",
+    how: "RTI Monitor ▸ File ▸ Save" },
+] as const;
+export type RtiArtifactId = (typeof RTI_ARTIFACTS)[number]["id"];
 
 export interface TsharkChoice {
   mode: "run" | "import";
@@ -47,14 +45,14 @@ export interface TsharkChoice {
   interfaceName: string;
 }
 export interface RtiChoice {
-  domain: number;
-  durationS: string;
+  /** The RTI tool is import-only: ingest the uploaded RTI GUI exports (.xml and
+   * .ser). Maps each export to its upload id; the server detected which is which. */
+  files: Partial<Record<RtiArtifactId, string>>;
 }
 export interface Choices {
   tshark: TsharkChoice;
   rti: RtiChoice;
   netshoot: { ports: string; dnsNames: string; extraTargets: string };
-  prometheus_tsdb: { scope: TsdbScope };
 }
 
 export const defaultChoices = (): Choices => ({
@@ -62,9 +60,8 @@ export const defaultChoices = (): Choices => ({
     mode: "run", durationS: String(TSHARK_DEFAULT_S), uploadId: null,
     filterKind: "quick", preset: "rti_all", port: "", proto: "any", interfaceName: "any",
   },
-  rti: { domain: 12, durationS: String(RTI_DEFAULT_S) },
+  rti: { files: {} },
   netshoot: { ports: "22, 443, 6443", dnsNames: "kubernetes.default.svc.cluster.local, axone-log-export-tcp.pm.svc.cluster.local", extraTargets: "" },
-  prometheus_tsdb: { scope: TSDB_DEFAULT_SCOPE },
 });
 
 const splitList = (value: string) => value.split(",").map((item) => item.trim()).filter(Boolean);
@@ -103,8 +100,9 @@ export function validateChoices(selected: Set<string>, c: Choices): Record<strin
     }
   }
   if (selected.has("rti")) {
-    const e = wholeSeconds(c.rti.durationS, RTI_DURATION);
-    if (e) errs["rti.duration"] = e;
+    const missing = RTI_ARTIFACTS.filter((a) => !c.rti.files[a.id]);
+    if (missing.length === RTI_ARTIFACTS.length) errs["rti.upload"] = "Upload the Admin Console .xml and the RTI Monitor .ser.";
+    else if (missing.length) errs["rti.upload"] = `Still needed: the ${missing[0].label}.`;
   }
   if (selected.has("netshoot")) {
     const ports = splitList(c.netshoot.ports);
@@ -133,8 +131,7 @@ export function buildOptions(selected: Set<string>, c: Choices): Record<string, 
       out.tshark = { mode: "run", duration_s: Number(t.durationS), interface: t.interfaceName, ...filter };
     }
   }
-  if (selected.has("rti")) out.rti = { domain: c.rti.domain, duration_s: Number(c.rti.durationS) };
-  if (selected.has("prometheus_tsdb")) out.prometheus_tsdb = { scope: c.prometheus_tsdb.scope };
+  if (selected.has("rti")) out.rti = { mode: "import", files: { ...c.rti.files } };
   if (selected.has("netshoot")) out.netshoot = {
     ports: splitList(c.netshoot.ports).map(Number), dns_names: splitList(c.netshoot.dnsNames),
     extra_targets: splitList(c.netshoot.extraTargets),

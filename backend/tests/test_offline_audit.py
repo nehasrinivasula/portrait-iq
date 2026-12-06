@@ -45,6 +45,20 @@ def test_bundled_assets_scan_js_inline_code_forms_and_redirects(tmp_path):
     }
 
 
+def test_bundled_assets_scan_other_literal_network_calls(tmp_path):
+    (tmp_path / "index.html").write_text("<main></main>")
+    (tmp_path / "app.js").write_text(
+        'xhr.open("GET", "https://dynamic.example.test/x");'
+        'new Worker(`https://worker.example.test/w.js`);'
+        'axios.get("https://api.example.test/v1");'
+        'import "https://module.example.test/mod.js";'
+    )
+    bad = audit.asset_violations(tmp_path)
+    assert {item.split(": ")[1] for item in bad} == {
+        "dynamic.example.test", "worker.example.test", "api.example.test", "module.example.test",
+    }
+
+
 def test_runtime_audit_allows_only_internal_hosts(tmp_path):
     import json
 
@@ -116,3 +130,16 @@ def test_offline_build_sources_require_internal_mirrors_and_registry():
     )
     assert len(bad) == 5
     assert all("password" not in item for item in bad)
+
+
+def test_additional_images_and_npm_registry_are_internal():
+    assert audit.image_source_violations(
+        "registry.lab.local:5000",
+        ["registry.lab.local:5000/node:22-alpine", "registry.lab.local:5000/nginx:1.27.3-alpine"],
+        "http://npm.lab.local/", set(),
+    ) == []
+    bad = audit.image_source_violations(
+        "registry.lab.local:5000", ["docker.io/node:22-alpine"],
+        "https://registry.npmjs.org/", set(),
+    )
+    assert len(bad) == 2

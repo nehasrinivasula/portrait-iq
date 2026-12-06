@@ -10,9 +10,9 @@ network or an approved temporary egress control, and restore its prior state.
 
 The normal `make image` and `make tool-images` paths may use public Ubuntu,
 apt, pip and Netshoot sources. For an offline build, mirror the required
-Ubuntu 22.04 base image, apt packages, Python wheels and Netshoot image to
-approved internal services. The internal apt mirror must serve the Ubuntu
-`jammy`, `jammy-updates` and `jammy-security` suites used by the Dockerfiles.
+Ubuntu base image, apt packages, Python wheels and Netshoot image to
+approved internal services. The internal apt mirror must serve the base
+image's release codename and its `-updates` and `-security` suites.
 The internal Python index must contain all versions in
 `backend/requirements.txt`. Do not put credentials in URLs or `deploy/lab.mk`;
 use a mirror that the build environment can access without embedded secrets.
@@ -28,6 +28,17 @@ PIP_INDEX_URL = http://pypi.lab.local/simple
 OFFLINE_NETSHOOT_IMAGE = registry.lab.local:5000/netshoot:v0.13
 OFFLINE_TSHARK_IMAGE = portrait-iq-tshark:offline-1
 OFFLINE_IMAGE_TAG = scrum112-offline-1
+OFFLINE_FRONTEND_TAG = scrum112-web-offline-1
+OFFLINE_NODE_IMAGE = registry.lab.local:5000/node:22-alpine
+OFFLINE_NGINX_IMAGE = registry.lab.local:5000/nginx:1.27.3-alpine
+OFFLINE_NPM_REGISTRY = http://npm.lab.local/
+OFFLINE_PROM_IMAGE = registry.lab.local:5000/prometheus:v3.5.0
+OFFLINE_GRAFANA_IMAGE = registry.lab.local:5000/grafana:12.3.0
+# Runtime pod image refs must match the images imported below.
+NETSHOOT_IMAGE = registry.lab.local:5000/netshoot:v0.13
+TSHARK_IMAGE = portrait-iq-tshark:offline-1
+TSDB_VIEWER_PROM_IMAGE = registry.lab.local:5000/prometheus:v3.5.0
+TSDB_VIEWER_GRAFANA_IMAGE = registry.lab.local:5000/grafana:12.3.0
 # Only if your internal mirror names do not end in .local or .svc:
 # OFFLINE_ALLOWED_HOSTS = apt.hospital.internal,pypi.hospital.internal
 ```
@@ -42,6 +53,9 @@ but can reach these internal services. Then run:
 ```sh
 make offline-tool-images
 make offline-image
+make offline-frontend-image
+# If the TSDB viewer is in scope and enabled:
+make offline-viewer-images
 make image-save TAG=scrum112-offline-1
 make image-load
 make deploy
@@ -51,19 +65,21 @@ make deploy
 `offline-tool-images` requires internal Ubuntu and Netshoot images. The
 Tshark image uses the internal Ubuntu and apt sources. `image-load` imports
 archives into the MiniEdge runtime; the backend Deployment uses
-`imagePullPolicy: Never`. GE's RTI image is separate: preload an approved
+`imagePullPolicy: Never`. The frontend image uses only the internal Node and
+nginx images and internal npm registry. The TSDB viewer path uses internal
+Prometheus, Grafana and Netshoot images; the backend deployment passes their
+configured refs to the viewer pods. Keep the image names in `deploy/lab.mk`
+aligned with the imported refs. GE's RTI image is separate: preload an approved
 copy before enabling RTI. Any other enabled tool image must likewise be
 present locally before the run.
 
 **Frontend:** `frontend/src/main.tsx` imports Source Sans Pro from the local
 `@fontsource` package; the production build bundles fonts with the CSS.
-Build the frontend where npm dependencies are already installed or available
-from an approved internal npm registry. The current `backend/Dockerfile`
-does not include the React frontend; the lab `:30080/docs` endpoint is the
-FastAPI documentation, not the React application. Serve the built `frontend/dist`
-from an approved local static server or the site's existing frontend deployment,
-with `/api` and `/health` routed to the backend. Include that server in the
-offline test.
+`offline-frontend-image` builds the nginx SPA image from approved internal
+sources and saves it for `image-load`. The web pod serves the app on the
+lab NodePort and proxies `/api` and `/health` to the backend. Keep its
+internal npm mirror available during the image build; the built image needs
+no npm service at runtime.
 
 ## 2. Audit browser assets and runtime requests
 

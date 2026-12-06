@@ -23,9 +23,10 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # No setuid dumpcap: the backend never captures itself.
 RUN echo "wireshark-common wireshark-common/install-setuid boolean false" | debconf-set-selections \
     && if [ -n "$APT_MIRROR" ]; then \
+         . /etc/os-release; suite="${VERSION_CODENAME:-}"; test -n "$suite"; \
          rm -f /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; \
-         printf 'deb %s jammy main restricted universe multiverse\ndeb %s jammy-updates main restricted universe multiverse\ndeb %s jammy-security main restricted universe multiverse\n' \
-           "$APT_MIRROR" "$APT_MIRROR" "$APT_MIRROR" > /etc/apt/sources.list; \
+         printf 'deb %s %s main restricted universe multiverse\ndeb %s %s-updates main restricted universe multiverse\ndeb %s %s-security main restricted universe multiverse\n' \
+           "$APT_MIRROR" "$suite" "$APT_MIRROR" "$suite" "$APT_MIRROR" "$suite" > /etc/apt/sources.list; \
        fi \
     && apt-get update \
     && apt-get install -y --no-install-recommends python3 python3-venv ca-certificates \
