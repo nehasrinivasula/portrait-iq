@@ -51,6 +51,7 @@ from app.schemas import (
     PluginListOut,
     PluginOut,
     SignalOut,
+    RtiUploadOut,
     UploadOut,
 )
 from app.secrets_loader import redaction_scope
@@ -377,6 +378,25 @@ def upload_file(
     # Never the client's file name: it can name a patient.
     log_action(db, user.id, "upload", detail=f"upload={upload_id} kind={kind} bytes={size}", session_id=user.session_id)
     return UploadOut(upload_id=upload_id, kind=kind, size_bytes=size)
+
+
+@router.post("/uploads/rti", response_model=RtiUploadOut)
+def upload_rti_file(
+    file: UploadFile,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_active_user),
+):
+    """An RTI export in either format: we work out whether it is the Admin
+    Console .xml or the Monitor .ser, and say what is wrong when it is neither.
+    Returns the artifact ('admin_console' or 'monitor') and its upload_id for
+    the rti plugin's import options."""
+    try:
+        upload_id, kind, size = uploads.save_rti(file.file)
+    except uploads.UploadError as e:
+        raise HTTPException(400, str(e))
+    artifact = "admin_console" if kind == "rti_admin" else "monitor"
+    log_action(db, user.id, "upload", detail=f"upload={upload_id} kind={kind} bytes={size}", session_id=user.session_id)
+    return RtiUploadOut(upload_id=upload_id, kind=kind, artifact=artifact, size_bytes=size)
 
 
 @router.get("/jobs/{job_id}", response_model=JobOut)
