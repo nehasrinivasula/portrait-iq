@@ -37,6 +37,10 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: portrait-iq
+        # Distinguishes the backend pods from the web (nginx) pods, which share
+        # the app.kubernetes.io/name so `make undeploy` removes both. The two
+        # Services select on this component so each reaches only its own pods.
+        app.kubernetes.io/component: backend
     spec:
       # Lets the backend start and delete its tool pods (deploy/k8s/tool-rbac.yaml).
       serviceAccountName: portrait-iq
@@ -105,6 +109,18 @@ spec:
             # Dumps can hold patient data: needs the mentors' approval.
             - name: CORE_DUMPS_ENABLED
               value: "__CORE_DUMPS__"
+            # TSDB viewer (SCRUM-131): off unless TSDB_VIEWER = true in
+            # deploy/lab.mk. When on, viewing an exported prometheus_tsdb archive
+            # launches a short-lived Prometheus + Grafana pod (images imported by
+            # `make viewer-images`) that the backend reverse-proxies to the app.
+            - name: TSDB_VIEWER_ENABLED
+              value: "__TSDB_VIEWER__"
+            # The in-cluster Prometheus, for the snapshot admin API (SCRUM-105).
+            # Needs --web.enable-admin-api on that Prometheus. Empty leaves the
+            # export off (like the hostpath). The export then reads a consistent
+            # snapshot from a NON-root pod -- no privileged pod.
+            - name: PROMETHEUS_TSDB_PROMETHEUS_URL
+              value: "__PROMETHEUS_TSDB_URL__"
             # Kubernetes diagnostics reads these namespaces, read-only: ours and
             # Portrait's (deploy/k8s/tool-rbac.yaml, deploy/k8s-portrait/).
             - name: K8S_DIAGNOSTICS_NAMESPACES

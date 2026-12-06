@@ -1,5 +1,6 @@
-# Exposes the tool to the lab network: open http://<MiniEdge IP>:__NODE_PORT__
-# from a laptop on the lab switch. Applied by `make deploy`.
+# Internal Service for the backend API. The nginx web front-end
+# (deploy/k8s/frontend.yaml) is the NodePort the lab reaches, and proxies /api
+# here, so the backend no longer needs a NodePort of its own.
 apiVersion: v1
 kind: Service
 metadata:
@@ -7,11 +8,11 @@ metadata:
   labels:
     app.kubernetes.io/name: portrait-iq
 spec:
-  type: NodePort
+  type: ClusterIP
   selector:
     app.kubernetes.io/name: portrait-iq
+    app.kubernetes.io/component: backend   # backend pods only, not the web pods
   ports:
     - name: http
       port: 8000
       targetPort: 8000
-      nodePort: __NODE_PORT__

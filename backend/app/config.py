@@ -205,9 +205,6 @@ class Settings(BaseSettings):
     # (job_output_dir must live under this mount).
     prometheus_tsdb_data_pvc: str = "portrait-iq-data"
     prometheus_tsdb_data_mount: str = "/data"
-    # "full" exports the whole database; a duration like "7d" is reserved for
-    # a future windowed export and is rejected until implemented.
-    prometheus_tsdb_scope: str = "full"
     # Compressor run inside the tool pod; must exist in the image. gzip ships
     # in the netshoot image; zstd does not, so it's the reliable default (the
     # TSDB is already compressed, so the ratio difference is small anyway).
@@ -220,6 +217,42 @@ class Settings(BaseSettings):
     prometheus_tsdb_max_output_mb: int = 30000
     # tar + compress of a multi-GB TSDB can take many minutes.
     prometheus_tsdb_timeout_seconds: int = 3600
+    # The export now works from a Prometheus SNAPSHOT (consistent, immutable) via
+    # the admin API, so the tool pod is NON-privileged: it reads the snapshot's
+    # world-readable blocks (owner uid below) and self-cleans. These enable it:
+    #   prometheus_url            -- in-cluster Prometheus, for POST .../admin/tsdb/snapshot
+    #                                (needs --web.enable-admin-api on that Prometheus).
+    #   snapshots_hostpath        -- node path to <tsdb.path>/snapshots; empty derives it
+    #                                from the hostpath as <hostpath>/prometheus-db/snapshots.
+    #   tsdb_uid                  -- uid that owns the TSDB files (Prometheus's user); the
+    #                                tool pod runs as this, so it can read + delete its snapshot.
+    #   output_gid                -- the backend's fsGroup; the tool pod uses it so a non-root
+    #                                process can still write the archive to the data PVC.
+    prometheus_tsdb_prometheus_url: str = ""
+    prometheus_tsdb_snapshots_hostpath: str = ""
+    prometheus_tsdb_tsdb_uid: int = 1000
+    prometheus_tsdb_output_gid: int = 10001
+
+    # -- TSDB viewer (SCRUM-131) -------------------------------------------
+    # An exported prometheus_tsdb archive can't be read by Grafana directly, so
+    # the viewer runs a short-lived pod with a throwaway Prometheus replaying the
+    # extracted blocks plus a provisioned Grafana, and the backend reverse-proxies
+    # that Grafana to the app's own origin. Off unless enabled: the viewer images
+    # must be imported to the node first (air-gapped: imagePullPolicy Never).
+    tsdb_viewer_enabled: bool = False
+    tsdb_viewer_prometheus_image: str = "prom/prometheus:v3.5.0"   # match the lab server (block format)
+    tsdb_viewer_grafana_image: str = "grafana/grafana:12.3.0"      # match the lab Grafana
+    # Init container that extracts the archive into the pod's emptyDir; empty
+    # uses netshoot_image (has tar + gzip + zstd).
+    tsdb_viewer_init_image: str = ""
+    # The pod auto-exits after this long so a forgotten viewer can't hold memory
+    # on the MiniEdge; the backend also tears it down on stop / a new view.
+    tsdb_viewer_deadline_seconds: int = 3600
+    # Memory caps for the replay pod (MiniEdge is tight: one viewer at a time).
+    tsdb_viewer_prometheus_mem_mb: int = 2048
+    tsdb_viewer_grafana_mem_mb: int = 512
+    # Sub-path the backend serves the proxied Grafana under; the FE iframes this.
+    tsdb_viewer_route_prefix: str = "/api/tsdb-view"
 
     # --- Core dump files (collectors/core_dumps.py) ---
     # A process memory dump can contain anything, patient data included, so the
