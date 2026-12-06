@@ -2,13 +2,14 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ApiError } from "../../api";
 import {
   banner, chooseCleanup, countSelection, describeSelection, getCleanup, groupTitle, hasPendingPods, outcomeSummary,
-  pendingIds, podIds,
+  pendingIds,
   type CleanupOutcome, type CleanupStatus,
 } from "./cleanupApi";
 import "./cleanup.css";
 
 interface Props {
-  /** "logout": the engineer is ending the session. "restart": leftovers found after a crash or restart. */
+  /** "logout": the engineer is ending the session; everything is wiped (backend cleanup/wipe.py).
+   *  "restart": leftovers found after a crash or restart. */
   context: "logout" | "restart";
   /** Close without signing out (logout) or decide later (restart). */
   onClose: () => void;
@@ -22,7 +23,6 @@ export default function CleanupDialog({ context, onClose, onSignOut }: Props) {
   const uid = useId();
   const [status, setStatus] = useState<CleanupStatus | null>(null);
   const [loadError, setLoadError] = useState(false);
-  const [review, setReview] = useState(context === "restart");
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -41,7 +41,7 @@ export default function CleanupDialog({ context, onClose, onSignOut }: Props) {
     }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if (!logout) void load(); }, [load, logout]);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -71,20 +71,33 @@ export default function CleanupDialog({ context, onClose, onSignOut }: Props) {
   const b = status && banner(status);
   const pending = status?.state === "pending";
   const chosen = [...picked];
-  const undecided = status?.pending_count ?? 0;
   const title = logout ? "Before you sign out" : "Leftovers from an interrupted run";
 
   return (
     <dialog ref={ref} className="cleanup-dialog" aria-labelledby={`${uid}-t`}
       onCancel={(e) => { e.preventDefault(); if (!busy) onClose(); }}>
       <h2 id={`${uid}-t`}>{title}</h2>
-      <p className="muted">
-        {logout
-          ? "Choose what happens to the diagnostic tools Portrait IQ started on the system."
-          : "The backend restarted while a run was going. These were left behind. Remove them or keep them; nothing is removed unless you choose it."}
-      </p>
+      {logout ? (
+        <>
+          <p>
+            Signing out removes everything Portrait IQ put on this system: the diagnostic tools it deployed, the logs
+            it pulled, your runs and findings, and your exports. Nothing is kept on the server.
+          </p>
+          <p className="muted">
+            Download any export you need first. A run that is still going finishes before anything is removed.
+          </p>
+          <div className="cleanup-actions">
+            <button type="button" className="btn" autoFocus onClick={() => onSignOut?.(0)}>Sign out and remove everything</button>
+            <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
+          </div>
+        </>
+      ) : (
+        <p className="muted">
+          The backend restarted while a run was going. These were left behind. Remove them or keep them; nothing is removed unless you choose it.
+        </p>
+      )}
 
-      {!status && !loadError && <p role="status">Checking what is left on the system…</p>}
+      {!logout && !status && !loadError && <p role="status">Checking what is left on the system…</p>}
       {loadError && (
         <div className="alert error" role="alert">
           <strong>Couldn't check what is left</strong>
@@ -107,7 +120,7 @@ export default function CleanupDialog({ context, onClose, onSignOut }: Props) {
                     {g.items.map((i) => (
                       <li key={i.id}>
                         <label>
-                          {(review || !logout) && !i.kept && !i.active ? (
+                          {!i.kept && !i.active ? (
                             <input type="checkbox" checked={picked.has(i.id)} onChange={() => toggle(i.id)} disabled={busy} />
                           ) : null}
                           <span className="cleanup-label">{i.label}</span>
@@ -155,16 +168,7 @@ export default function CleanupDialog({ context, onClose, onSignOut }: Props) {
 
           {!confirm && (
             <div className="cleanup-actions">
-              {pending && logout && !review && (
-                <>
-                  <button type="button" className="btn" disabled={busy || !podIds(status).length} onClick={() => setConfirm(podIds(status))}>
-                    Remove all deployments
-                  </button>
-                  <button type="button" className="btn ghost" disabled={busy} onClick={() => void run("keep", pendingIds(status))}>Keep for later</button>
-                  <button type="button" className="btn ghost" disabled={busy} onClick={() => setReview(true)}>Review list</button>
-                </>
-              )}
-              {pending && (review || !logout) && (
+              {pending && (
                 <>
                   <button type="button" className="btn" disabled={busy || !chosen.length} onClick={() => setConfirm(chosen)}>
                     Remove selected ({chosen.length})
@@ -174,15 +178,7 @@ export default function CleanupDialog({ context, onClose, onSignOut }: Props) {
                   </button>
                 </>
               )}
-              {logout ? (
-                <>
-                  <button type="button" className="btn" disabled={busy || pending} onClick={() => onSignOut?.(0)} autoFocus={!pending}>Sign out</button>
-                  {pending && <button type="button" className="btn ghost" disabled={busy} onClick={() => onSignOut?.(undecided)}>Sign out anyway</button>}
-                  <button type="button" className="btn ghost" disabled={busy} onClick={onClose}>Cancel</button>
-                </>
-              ) : (
-                <button type="button" className="btn ghost" disabled={busy} onClick={onClose}>{pending ? "Decide later" : "Close"}</button>
-              )}
+              <button type="button" className="btn ghost" disabled={busy} onClick={onClose}>{pending ? "Decide later" : "Close"}</button>
             </div>
           )}
         </>

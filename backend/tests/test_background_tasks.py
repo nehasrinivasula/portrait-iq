@@ -1,6 +1,5 @@
 """Background tasks: log pulls and PHI/PII scans run off the request path (so /health stays responsive)."""
 import json
-from pathlib import Path
 
 import pytest
 
@@ -274,10 +273,3 @@ def test_health_is_async_and_touches_no_database():
     from app.main import health
     assert inspect.iscoroutinefunction(health)
     assert asyncio.run(health())["status"] == "ok"
-
-
-def test_task_audit_actions_have_labels():
-    labels = Path(__file__).resolve().parents[2] / "frontend" / "src" / "features" / "audit" / "auditApi.ts"
-    text = labels.read_text()
-    for action in ("background_task_start", "background_task_done", "background_task_failed"):
-        assert action in text

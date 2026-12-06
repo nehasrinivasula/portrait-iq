@@ -81,7 +81,6 @@ describe("labels", () => {
   it("the audit page can show and filter the new actions by name", () => {
     expect(actionLabel("cleanup_choice")).toBe("Cleanup choice");
     expect(actionLabel("cleanup_item")).toBe("Cleanup item");
-    expect(ACTION_OPTIONS).toContainEqual(["logout", "Sign out"]);
-    expect(ACTION_OPTIONS).toContainEqual(["leftovers_pending", "Leftovers waiting for a choice"]);
+    expect(ACTION_OPTIONS).toContainEqual(["cleanup_choice", "Cleanup choice"]);
   });
 });

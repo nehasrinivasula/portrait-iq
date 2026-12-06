@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.audit import log_action
+from app.audit import TRACKED, log_action
 from app.auth import User, get_active_user
 from app.db import get_db
 from app.validation import MAX_ID, ValidationFailure, clean_text
@@ -63,7 +63,7 @@ def list_audit_log(
     if normalized_since and normalized_until and normalized_since >= normalized_until:
         raise HTTPException(422, "until must be after since")
 
-    query = db.query(AuditLogEntry)
+    query = db.query(AuditLogEntry).filter(AuditLogEntry.action.in_(TRACKED))
     if session_id:
         query = query.filter(AuditLogEntry.session_id == session_id)
     if actor:

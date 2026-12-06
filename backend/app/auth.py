@@ -221,18 +221,23 @@ def is_locked(db: Session, user: User) -> bool:
     Fails closed: a validly signed token whose session has no activity
     record is locked. Login always writes the record before returning the
     token, so the only ways to get here are a lost database or a session
-    the server never issued, and neither should let a request through."""
+    the server never issued, and neither should let a request through.
+    It writes nothing then: after the session-end wipe (cleanup/wipe.py) the
+    old token must not leave new rows behind."""
     if not user.session_id:
         return True
     now = time.time()
     row = db.get(SessionActivity, user.session_id)
-    if row is not None and row.locked_at is not None:
+    if row is None or row.locked_at is not None:
         return True
-    if row is None:
-        reason = "reason=no_activity_record"
-        db.add(SessionActivity(session_id=user.session_id, user_id=user.id,
-                               last_active_at=now, locked_at=now))
-    elif now - row.last_active_at > settings.session_idle_timeout_seconds:
+    if now - row.last_active_at > settings.session_idle_timeout_seconds:
+        # Never sign the FE out while a run or a log pull / scan is going (a capture can take far
+        # longer than 5 minutes). Keep the session fresh so the idle clock starts when it ends.
+        from app.cleanup.wipe import busy      # the same "still working" the session-end wipe waits for
+        if busy(db):
+            row.last_active_at = now
+            db.commit()
+            return False
         reason = f"reason=idle idle_seconds={int(now - row.last_active_at)}"
         row.locked_at = now
     else:

@@ -227,6 +227,33 @@ def test_idle_session_is_refused_on_get_and_post(client, demo_credentials, clock
     assert locks[0].detail.startswith("reason=idle")
 
 
+def test_a_run_in_progress_keeps_an_idle_session_unlocked(client, demo_credentials, clock, db):
+    from app.models import Job
+    headers = bearer(login(client, demo_credentials))
+    job = Job(status="running")
+    db.add(job)
+    db.commit()
+
+    clock[0] += settings.session_idle_timeout_seconds * 3          # a 15-minute capture, nobody at the laptop
+    assert client.get("/api/jobs/no-such-job", headers=headers).status_code == 404
+
+    job.status = "done"
+    db.commit()
+    clock[0] += settings.session_idle_timeout_seconds - 10         # the idle clock restarted when the run was last seen
+    assert client.get("/api/jobs/no-such-job", headers=headers).status_code == 404
+    clock[0] += settings.session_idle_timeout_seconds + 1
+    assert client.get("/api/jobs/no-such-job", headers=headers).status_code == 423
+
+
+def test_a_log_pull_in_progress_keeps_an_idle_session_unlocked(client, demo_credentials, clock, db):
+    from app.models import BackgroundTask
+    headers = bearer(login(client, demo_credentials))
+    db.add(BackgroundTask(kind="acquire", status="running", requested_by="tester"))
+    db.commit()
+    clock[0] += settings.session_idle_timeout_seconds * 3
+    assert client.get("/api/jobs/no-such-job", headers=headers).status_code == 404
+
+
 def test_polling_does_not_keep_the_session_alive(client, demo_credentials, clock):
     headers = bearer(login(client, demo_credentials))
     idle = settings.session_idle_timeout_seconds
@@ -283,13 +310,15 @@ def test_lock_state_survives_a_restart(client, demo_credentials, clock, engine):
 
 def test_a_session_without_an_activity_record_is_locked(client, demo_credentials, clock, db):
     headers = bearer(login(client, demo_credentials))
-    db.query(SessionActivity).delete()   # e.g. the database was replaced
+    db.query(SessionActivity).delete()   # e.g. the session-end wipe ran
+    db.query(AuditLogEntry).delete()
     db.commit()
 
     assert client.get("/api/devices", headers=headers).status_code == 423
     assert client.get("/api/devices", headers=headers).status_code == 423
-    locks = db.query(AuditLogEntry).filter_by(action="session_lock").all()
-    assert [e.detail for e in locks] == ["reason=no_activity_record"]
+    # Refused without writing anything: the wiped server stays empty.
+    assert db.query(SessionActivity).count() == 0
+    assert db.query(AuditLogEntry).filter_by(action="session_lock").count() == 0
 
 
 def test_two_sessions_for_one_user_lock_independently(client, demo_credentials, clock):
@@ -357,18 +386,21 @@ def test_diagnostic_status_survives_idle_lock_and_relogin(client: TestClient, db
         job = started.json()
         assert job["status"] == "queued"
 
-        # The idle lock refuses the old token (SCRUM-34) but never cancels the
-        # run: it stays on the server for the next sign-in to pick up.
+        # No idle lock while the run is going: a capture can outlast the 5 minutes.
         clock[0] += settings.session_idle_timeout_seconds + 1
-        locked_view = client.get(f"/api/jobs/{job['id']}", headers=first_headers)
-        assert locked_view.status_code == 423
+        assert client.get(f"/api/jobs/{job['id']}", headers=first_headers).status_code == 200
 
-        # A new browser token after sign-in can read the same persisted job.
+        # Once it ends, the idle clock restarts and the lock applies (SCRUM-34), leaving the run's record alone.
+        from app.models import Job
+        db.get(Job, job["id"]).status = "done"
+        db.commit()
+        clock[0] += settings.session_idle_timeout_seconds + 1
+        assert client.get(f"/api/jobs/{job['id']}", headers=first_headers).status_code == 423
+
         second_token = login(client, demo_credentials)
         resumed = client.get(f"/api/jobs/{job['id']}", headers={"Authorization": f"Bearer {second_token}"})
         assert resumed.status_code == 200
-        assert resumed.json()["id"] == job["id"]
-        assert resumed.json()["status"] == "queued"
+        assert resumed.json()["status"] == "done"
     finally:
         app.dependency_overrides.pop(get_db, None)
 

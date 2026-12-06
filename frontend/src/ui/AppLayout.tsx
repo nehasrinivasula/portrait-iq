@@ -37,7 +37,7 @@ export default function AppLayout() {
         </nav>
         <span>
           <NavLink to="/audit" className="header-link">Audit log</NavLink>
-          {user?.name} <button className="btn ghost" onClick={() => setEnding(true)}>Sign out</button>
+          <span className="header-user">{user?.name}</span> <button className="btn ghost" onClick={() => setEnding(true)}>Sign out</button>
         </span>
       </header>
       <main className={`page${pathname.startsWith("/logs") ? " wide" : ""}`}><Outlet /></main>

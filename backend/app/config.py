@@ -25,6 +25,9 @@ class Settings(BaseSettings):
 
     # Session lock, per the requirements doc's "Security" section (5 minutes).
     session_idle_timeout_seconds: int = 300
+    # How often the server checks whether the session has ended (signed out or idle) and wipes
+    # everything it holds (app/cleanup/wipe.py). 0 turns the check off; sign-out still wipes.
+    session_wipe_interval_seconds: int = 30
 
     # Local-demo authentication only. These have no defaults so credentials and
     # signing material can never be accidentally committed to source control.

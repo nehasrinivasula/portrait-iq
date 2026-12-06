@@ -114,11 +114,47 @@ def test_bad_requests_are_refused_and_delete_nothing(client, headers, runner, bo
     assert runner.deleted == []
 
 
-def test_logout_ends_the_session_on_the_server_and_is_audited(client, headers, engine):
+def test_sign_out_wipes_everything_the_session_left(client, headers, engine, runner):
+    from pathlib import Path
+    from app.models import AcquiredFileRecord, NormalizedEvent
+    with sessionmaker(bind=engine)() as db:
+        db.add(Job(id="job-done", mode="live", status="done"))
+        db.add(AcquiredFileRecord(source="local", remote_id="r", name="a.csv", status="ingested"))
+        db.commit()
+    for folder in (settings.staging_dir, settings.job_output_dir, settings.upload_dir):
+        Path(folder, "x").mkdir(parents=True, exist_ok=True)
+        Path(folder, "x", "file.txt").write_text("collected")
     assert client.post("/api/auth/logout", headers=headers).status_code == 204
     assert client.get("/api/auth/me", headers=headers).status_code == 423      # the old token no longer works
     with sessionmaker(bind=engine)() as db:
-        assert "logout" in audit_actions(db)
+        for model in (Job, AcquiredFileRecord, NormalizedEvent, AuditLogEntry):
+            assert db.query(model).count() == 0                               # runs, logs, audit: all gone
+    for folder in (settings.staging_dir, settings.job_output_dir, settings.upload_dir):
+        assert list(Path(folder).iterdir()) == []                             # pulled logs, run output, exports
+    assert runner.deleted == ["piq-tshark-aaaa"]                              # and the tool pods
+
+
+def test_a_run_in_progress_is_not_wiped_until_it_ends(client, headers, engine, runner):
+    from app.cleanup.wipe import wipe_if_session_over
+    with sessionmaker(bind=engine)() as db:
+        db.add(Job(id="job-live", mode="live", status="running"))
+        db.commit()
+    assert client.post("/api/auth/logout", headers=headers).status_code == 204
+    with sessionmaker(bind=engine)() as db:
+        assert db.get(Job, "job-live") is not None and runner.deleted == []  # signed out, run untouched
+        db.get(Job, "job-live").status = "done"
+        db.commit()
+        assert wipe_if_session_over(db)                                       # the periodic check, once it ends
+        assert db.query(Job).count() == 0
+
+
+def test_an_active_session_is_never_wiped(client, headers, engine, runner):
+    from app.cleanup.wipe import wipe_if_session_over
+    with sessionmaker(bind=engine)() as db:
+        db.add(Job(id="job-done", mode="live", status="done"))
+        db.commit()
+        assert not wipe_if_session_over(db)
+        assert db.get(Job, "job-done") is not None
 
 
 def test_a_running_pod_nobody_owns_cannot_be_removed_through_the_api(client, headers, runner):
@@ -139,13 +175,6 @@ def test_each_item_gets_its_own_audit_row(client, headers, runner, engine):
     with sessionmaker(bind=engine)() as db:
         rows = sorted(e.detail for e in db.query(AuditLogEntry).filter_by(action="cleanup_item").all())
     assert [r.split("item=")[1] for r in rows] == ["pod:piq-b result=removed", "pod:piq-tshark-aaaa result=removed"]
-
-
-def test_signing_out_with_undecided_leftovers_is_audited(client, headers, engine):
-    assert client.post("/api/auth/logout?leftovers=3", headers=headers).status_code == 204
-    with sessionmaker(bind=engine)() as db:
-        entry = db.query(AuditLogEntry).filter_by(action="logout").one()
-    assert entry.detail == "outcome=signed_out leftovers_undecided=3"
 
 
 def test_logout_rejects_a_nonsense_leftover_count(client, headers):
