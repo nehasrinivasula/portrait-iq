@@ -1,13 +1,14 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import * as Checkbox from "@radix-ui/react-checkbox";
 import * as Label from "@radix-ui/react-label";
+import { useSearchParams } from "react-router-dom";
 import { ApiError } from "../../api";
 import type { TaskProgress } from "../tasks/tasksApi";
 import { acquireCmsForJob, acquireForJob, listSources, type AcquisitionResult } from "../logs/logsApi";
 import TimeFramePicker from "../logs/TimeFramePicker";
 import { defaultTimeFrame, resolveTimeFrame, toApi } from "../logs/timeframe";
 import { getJobConfiguration, listPlugins, startJob, uploadFile, uploadRtiFile, type Job, type JobConfiguration, type Plugin } from "./api";
-import { PrometheusTsdbOptions, RtiOptions, TsharkOptions } from "./ToolOptions";
+import { CoreDumpsOptions, PrometheusTsdbOptions, RtiOptions, TsharkOptions } from "./ToolOptions";
 import type { RtiArtifactId } from "./options";
 import type { RtiUploadState } from "./ToolOptions";
 import { buildOptions, defaultChoices, validateChoices, validateTargetIp } from "./options";
@@ -39,6 +40,7 @@ export default function PluginPicker({ onStarted, locked }: {
   locked: boolean;
 }) {
   const uid = useId();
+  const [params] = useSearchParams();
   const [plugins, setPlugins] = useState<Plugin[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [skipped, setSkipped] = useState<Record<string, string>>({});
@@ -91,7 +93,13 @@ export default function PluginPicker({ onStarted, locked }: {
       }));
     }).catch((e) => setConfigError(messageFor(e)));
     listPlugins()
-      .then((r) => { setPlugins(r.plugins.filter((p) => !HIDDEN.has(p.name))); setSkipped(r.load_errors); })
+      .then((r) => {
+        const offered = r.plugins.filter((p) => !HIDDEN.has(p.name));
+        setPlugins(offered); setSkipped(r.load_errors);
+        // Deep link from Home (/run?tool=netshoot): preselect that tool if this form offers it.
+        const linked = params.get("tool");
+        if (linked && offered.some((p) => p.name === linked && p.enabled)) setSelected(new Set([linked]));
+      })
       .catch((e) => setLoadError(messageFor(e)));
     listSources()
       .then((s) => {
@@ -286,6 +294,7 @@ export default function PluginPicker({ onStarted, locked }: {
                     upload={rtiUpload} onFiles={onRtiFiles} onRemove={onRtiRemove} />
                 )}
                 {on && p.name === "prometheus_tsdb" && <PrometheusTsdbOptions />}
+                {on && p.name === "core_dumps" && <CoreDumpsOptions uid={uid} choices={choices} onChoices={setChoices} errors={fieldErrors} />}
                 {on && p.name === "netshoot" && <div className="plugin-options">
                   {([
                     ["Ports", "ports", "ports"], ["DNS names", "dnsNames", "dnsNames"],

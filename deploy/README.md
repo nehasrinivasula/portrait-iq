@@ -68,6 +68,28 @@ The lab switch has no DHCP, so give your ethernet adapter a fixed address:
 5. Give the mentors a heads-up before deploying (GE owns the hardware). Check
    memory first (`free -h` on the MiniEdge); the pod can use up to 1 GiB.
 
+## Firewall settings (SCRUM-126)
+
+The Firewall settings tool runs `sudo -n firewall-cmd --zone=external --list-all` on the node
+over SSH from the pod. It needs a **dedicated key**, never a person's:
+
+1. On your laptop, make the key outside the repo and keep it with the other secrets:
+   `ssh-keygen -t ed25519 -N "" -C portrait-iq-firewall -f "$SECRETS_DIR/FIREWALL_SSH_KEY"`
+   (then `chmod 600` it and move the `.pub` file out of `SECRETS_DIR`).
+2. On the node, as `gehc`, add the public key to `~/.ssh/authorized_keys` **with these
+   restrictions**, so the key can only ever run that one command (whatever the caller asks for):
+
+   ```
+   restrict,command="sudo -n firewall-cmd --zone=external --list-all" ssh-ed25519 AAAA... portrait-iq-firewall
+   ```
+
+   Create `~/.ssh` (mode 700) and `authorized_keys` (mode 600) if they do not exist.
+3. Put the node's host key in `deploy/lab.mk` as `FIREWALL_SSH_HOST_KEY` (see
+   `deploy/lab.mk.example`), then `make secrets` and `make ship deploy`.
+
+Until all three are done, a run that selects the tool stops at the start and says which piece
+is missing. Remove the access by deleting that one line from `authorized_keys`.
+
 ## Install
 
 ```

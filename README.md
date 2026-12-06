@@ -68,6 +68,10 @@ npm run dev     # http://localhost:5173
 
 To run on the lab MiniEdge, follow [deploy/README.md](deploy/README.md).
 
+For Windows and Linux workstation startup commands, packaged testing, and
+upload/download acceptance checks, see the
+[workstation smoke-test checklist (SCRUM-114)](docs/workstation-smoke-test.md).
+
 ## How the pieces fit
 
 ```

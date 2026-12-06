@@ -26,6 +26,18 @@ describe("validateChoices / buildOptions", () => {
     expect(buildOptions(new Set(["prometheus_tsdb"]), c).prometheus_tsdb).toBeUndefined();
   });
 
+  it("requires a reason for core dumps and sends it trimmed", () => {
+    const c = defaultChoices();
+    const sel = new Set(["core_dumps"]);
+    expect(validateChoices(sel, c)["core_dumps.reason"]).toMatch(/audit log/);
+    c.core_dumps.reason = "x".repeat(501);
+    expect(validateChoices(sel, c)["core_dumps.reason"]).toMatch(/500 characters/);
+    c.core_dumps.reason = "  Ticket 42: view pod crashed  ";
+    expect(validateChoices(sel, c)).toEqual({});
+    expect(buildOptions(sel, c)).toEqual({ core_dumps: { reason: "Ticket 42: view pod crashed" } });
+    expect(buildOptions(new Set(["netshoot"]), c).core_dumps).toBeUndefined();
+  });
+
   it("requires an uploaded capture for tshark import", () => {
     const c = defaultChoices();
     c.tshark.mode = "import";
@@ -98,12 +110,16 @@ describe("RTI export guide (SCRUM-123)", () => {
     const { RTI_GUIDE_STEPS } = await import("./RtiExportGuide");
     const text = RTI_GUIDE_STEPS.flatMap((s) => s.items).join("\n");
     expect(text).toMatch(/File ▸ Export Discovery Data/);
-    expect(text).toMatch(/obfuscation option unchecked/);
+    expect(text).toMatch(/asks about obfuscation, select No/);
     expect(text).toMatch(/File ▸ Save/);
     for (const d of [7, 12, 13]) expect(text).toContain(String(d));
     expect(text).toMatch(/\.xml/);
     expect(text).toMatch(/\.ser/);
-    expect(text).not.toMatch(/docker|start-rti-tools|\/home\/developer/i);   // no container setup
+    expect(text).not.toMatch(/docker run|start-rti-tools/i);   // no container setup here
+    // The dialogs browse the container's disk, so files go to the shared folder, not a laptop path.
+    expect(text).toContain("/home/developer/rti-out/discovery-data.xml");
+    expect(text).toContain("/home/developer/rti-out/monitor-session.ser");
+    expect(text).not.toMatch(/on your Desktop/);   // the dialogs browse the container's disk
   });
 
   it("generates a ready-made QoS config with domains + WAN ports pre-filled", async () => {
@@ -119,6 +135,42 @@ describe("RTI export guide (SCRUM-123)", () => {
     expect(xml).not.toContain("ROUTER_HOST");              // host was supplied
     // Blank host leaves a clearly-marked placeholder instead.
     expect(buildQosXml("")).toContain("udpv4_wan://ROUTER_HOST:32013");
+  });
+});
+
+describe("RTI guide Monitor launch", () => {
+  it("gives Monitor a desktop icon, since the tools image only ships one for Admin Console", async () => {
+    const { RTI_GUIDE_STEPS, RTI_SETUP_STEPS } = await import("./RtiExportGuide");
+    const icon = "launch_admin.desktop > /home/developer/Desktop/launch_monitor.desktop";
+    const monitor = RTI_GUIDE_STEPS.find((s) => /Monitor/.test(s.title))!.items.join("\n");
+    expect(monitor).toMatch(/Double-click RTI Monitor/);
+    expect(monitor).toContain(icon);            // the fallback for tools started without it
+    expect(monitor).not.toMatch(/in the tools' desktop/);
+    const setup = RTI_SETUP_STEPS.flatMap((s) => s.items).join("\n");
+    expect(setup).toContain(icon);              // part of the first-time setup
+    expect(setup).not.toMatch(/does not, and you start it/);
+  });
+});
+
+describe("RTI guide shared folder", () => {
+  it("starts the container with the folder the export steps save into", async () => {
+    const { RTI_SETUP_STEPS } = await import("./RtiExportGuide");
+    const run = RTI_SETUP_STEPS.flatMap((s) => s.items).find((i) => i.includes("docker run"))!;
+    expect(run).toContain("-v ~/rti-out:/home/developer/rti-out");
+    expect(run).toMatch(/Apple Silicon/);
+  });
+});
+
+describe("RTI guide config hint", () => {
+  it("only tells people to pick the setup path when they are not already on it", async () => {
+    const { RTI_GUIDE_STEPS, guideText } = await import("./RtiExportGuide");
+    const items = RTI_GUIDE_STEPS.flatMap((s) => s.items).filter((i) => /RTI config/.test(i));
+    expect(items.length).toBe(2);
+    for (const i of items) {
+      expect(guideText(i, false)).toMatch(/I don't have the RTI tools yet/);
+      expect(guideText(i, true)).not.toMatch(/I don't have the RTI tools yet/);
+      expect(guideText(i, true)).toMatch(/step 2 above/);
+    }
   });
 });
 

@@ -83,6 +83,9 @@ class Settings(BaseSettings):
     # Optional private key mounted on the backend for read-only node diagnostics.
     # When unset, SSH uses the backend process's agent/default identities.
     firewall_ssh_identity_file: str | None = None
+    # The node's SSH host key ("ssh-ed25519 AAAA...", from its /etc/ssh/*.pub). With it set,
+    # the connection is checked against this key only, so it works in a pod with no known_hosts.
+    firewall_ssh_host_key: str | None = None
     # Namespaces the Kubernetes diagnostics tool reads (pods, events), comma-separated.
     # Empty: ours (tools_namespace) and Portrait's pm. Read-only RBAC for each is in
     # deploy/k8s/tool-rbac.yaml and deploy/k8s-portrait/.
@@ -253,6 +256,28 @@ class Settings(BaseSettings):
     tsdb_viewer_grafana_mem_mb: int = 512
     # Sub-path the backend serves the proxied Grafana under; the FE iframes this.
     tsdb_viewer_route_prefix: str = "/api/tsdb-view"
+
+    # --- Core dump files (collectors/core_dumps.py) ---
+    # A process memory dump can contain anything, patient data included, so the
+    # collector is off unless this is set, and each run needs a reason (audited).
+    # Like the Prometheus export it runs a short-lived root pod per node that
+    # reads the folders over read-only hostPaths and writes onto our data PVC
+    # (prometheus_tsdb_data_pvc / prometheus_tsdb_data_mount).
+    core_dumps_enabled: bool = False
+    # The host's crash folder. Empty: only the containers' folders are read.
+    core_dumps_host_path: str = "/var/crash"
+    # The folder inside each application container; read through the volume
+    # mounted there (hostPath or emptyDir), never by exec into GE's pods.
+    core_dumps_container_path: str = "/var/corefiles"
+    # Where an emptyDir lives on the node: <root>/pods/<uid>/volumes/kubernetes.io~empty-dir/<name>.
+    core_dumps_kubelet_root: str = "/var/lib/kubelet"
+    # R-4: a file over the per-file cap is skipped; the copy stops at the total
+    # cap (also bounded by the run's max_output_mb).
+    core_dumps_max_file_mb: int = 4096
+    core_dumps_max_total_mb: int = 16000
+    core_dumps_timeout_seconds: int = 1800
+    # Image for the reader pod; empty uses netshoot_image (has find, stat, cp).
+    core_dumps_image: str = ""
 
     class Config:
         env_file = ".env"

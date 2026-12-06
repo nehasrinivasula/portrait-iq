@@ -34,7 +34,9 @@ NODE_PORT     ?= 30080
 TSHARK_LIVE_CAPTURE ?= false
 GRAFANA_BASE_URL ?=#  in-cluster Grafana for the system-health collector (SCRUM-105); empty = off
 PROMETHEUS_TSDB_HOSTPATH ?=#  node path to the Prometheus data dir for the TSDB export (SCRUM-105); empty = off
+CORE_DUMPS ?= false#  core dump collection (root pod reading /var/crash and /var/corefiles volumes); needs mentor approval
 TSDB_VIEWER ?= false#  true to enable viewing an exported TSDB in Grafana (SCRUM-131); needs `make tool-images`
+FIREWALL_SSH_HOST_KEY ?=#  the node's SSH host key line ("ssh-ed25519 AAAA...") so the firewall tool can verify the node (SCRUM-126)
 PROMETHEUS_TSDB_URL ?=#  in-cluster Prometheus for the TSDB snapshot admin API (SCRUM-105); needs --web.enable-admin-api
 RTI ?= false
 RTI_IMAGE ?= docker-axone-all/axone-umf-rtitools:branch-latest
@@ -322,7 +324,8 @@ render:
 		    -e "s|__TSDB_VIEWER_GRAFANA_IMAGE__|$(TSDB_VIEWER_GRAFANA_IMAGE)|" \
 		    -e "s|__GRAFANA_BASE_URL__|$(GRAFANA_BASE_URL)|" \
 		    -e "s|__PROMETHEUS_TSDB_HOSTPATH__|$(PROMETHEUS_TSDB_HOSTPATH)|" \
-		    -e "s|__PROMETHEUS_TSDB_URL__|$(PROMETHEUS_TSDB_URL)|" \
+		    -e "s|__CORE_DUMPS__|$(CORE_DUMPS)|" \
+		    -e "s|__PROMETHEUS_TSDB_URL__|$(PROMETHEUS_TSDB_URL)|" -e "s|__FIREWALL_SSH_HOST_KEY__|$(FIREWALL_SSH_HOST_KEY)|" \
 		    -e "s|__DIAGNOSTICS_NAMESPACES__|$(DIAGNOSTICS_NAMESPACES)|" \
 		    -e "s|__RTI__|$(RTI)|" -e "s|__RTI_IMAGE__|$(RTI_IMAGE)|" -e "s|__RTI_QOS_FILE__|$(RTI_QOS_FILE)|" -e "s|__RTI_PEER__|$(RTI_PEER)|" -e "s|__RTI_SECURITY_SECRET__|$(RTI_SECURITY_SECRET)|" -e "s|__RTI_SDDS_DIR__|$(RTI_SDDS_DIR)|" "$$f" > $(BUNDLE_DIR)/k8s/$$(basename $$f); \
 	done
