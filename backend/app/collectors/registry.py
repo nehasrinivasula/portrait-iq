@@ -28,6 +28,7 @@ log = logging.getLogger(__name__)
 
 # Built-in plugins, as "module:Class". Add new plugins here.
 PLUGINS = [
+    "app.collectors.core_dumps:CoreDumpsCollector",
     "app.collectors.firewall:FirewallCollector",
     "app.collectors.grafana:GrafanaHealthCollector",
     "app.collectors.hub_import:HubImportCollector",

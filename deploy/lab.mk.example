@@ -52,10 +52,16 @@ NODE_PORT            = 30080
 #   PV=$(kubectl -n compute get pvc -o jsonpath='{range .items[*]}{.spec.volumeName}:{.metadata.name}{"\n"}{end}' | grep -i prometheus | head -1 | cut -d: -f1)
 #   kubectl get pv "$PV" -o jsonpath='{.spec.hostPath.path}'
 # WARNING: when set, this runs a short-lived ROOT pod with a read-only hostPath
-# onto that dir -- the one privileged tool pod -- and writes a multi-GB archive
+# onto that dir -- a privileged tool pod, like core dumps -- and writes a multi-GB archive
 # into every run (needs the 40Gi data PVC, and adds heavy disk I/O near etcd).
 # Have the bench owners sign off before enabling it.
 # PROMETHEUS_TSDB_HOSTPATH = /opt/local-path-provisioner/pvc-..._compute_prometheus-...-db-...-0
+# Core dump files: true to turn on, then make deploy. Runs a short-lived root
+# pod per node that reads /var/crash and the hostPath / emptyDir volumes behind
+# each container's /var/corefiles (read-only), writing onto the data PVC. Dumps
+# are process memory and can contain patient data. Mentor approval first.
+# Default: false.
+# CORE_DUMPS           = true
 # UMF RTI: true to turn on, false to turn off, then make deploy. Needs GE's
 # rtitools image imported on the node (k3s ctr images import --local <tar>);
 # RTI_IMAGE is the name it was saved under. Default: false.

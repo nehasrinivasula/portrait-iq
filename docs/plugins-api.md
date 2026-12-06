@@ -86,3 +86,42 @@ for the results page (`/jobs/{id}/results/kubernetes`):
 `{ namespaces, nodes, problem_pods, problem_pods_total, warning_events,
 warning_events_total, notes }`. Files `kubernetes.json`, `describe.txt` and
 `events.txt` go in the export zip under `tools/kubernetes/`.
+
+## Core dump files (`core_dumps`)
+
+Copies the host's crash folder (`CORE_DUMPS_HOST_PATH`, default `/var/crash`) and
+each application container's core file folder (`CORE_DUMPS_CONTAINER_PATH`,
+default `/var/corefiles`) into the run folder. Off unless `CORE_DUMPS_ENABLED` is
+set (`CORE_DUMPS = true` in `deploy/lab.mk`). Options: `{ "reason": "..." }`,
+required, at most 500 characters; it goes in the `job_start` audit entry (redacted).
+
+How it reads them, with no exec into other pods: it lists the pods in
+`K8S_DIAGNOSTICS_NAMESPACES` (read-only) and finds the volume each container
+mounts at `/var/corefiles`. A hostPath or emptyDir is a folder on the pod's node,
+so one short-lived root pod per node mounts those folders and `/var/crash`
+read-only and copies the files onto the data PVC. A container whose folder is on a
+PVC, or a pod not on a node yet, is named in `warnings`; a container with no
+volume there has nothing on the node to read.
+
+Layout, under `tools/core_dumps/` in the export zip:
+
+| Path | What |
+|---|---|
+| `<node>/host/var-crash/...` | the host's crash folder |
+| `<node>/pods/<namespace>/<pod>/<container>/...` | that container's core files |
+| `core_dumps.json` | every file with its node, pod, container, original path, size and time; skipped files and why |
+
+Limits (R-4): a file over `CORE_DUMPS_MAX_FILE_MB` is skipped; the copy stops at
+`CORE_DUMPS_MAX_TOTAL_MB` or the run's `max_output_mb`, whichever is smaller; at
+most 1000 files per node. Every skip is in `warnings` and `core_dumps.json`.
+Finding nothing is a success ("No core dump files found.").
+If the host's crash folder is missing on a node (it is not created on every OS),
+the reader pod cannot mount it; the tool tries once more without it, still reads
+the container folders and says in `warnings` that the host folder was skipped.
+
+Privacy: binary dumps cannot be scanned or masked, so a masked export leaves them
+out and says so; an unmasked one includes them and `privacy/report.json` lists
+them as not scanned. A file counts as binary if it is not UTF-8 or contains a NUL
+byte, so a small or mostly-zero dump is not mistaken for text. A crash report with
+an embedded `CoreDump:` field (Ubuntu apport) is treated the same way. Other text
+crash reports (`.crash`) are scanned and masked like other tool files. `system/manifest.json` lists the files under `core_dumps`.

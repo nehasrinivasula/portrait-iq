@@ -93,6 +93,9 @@ STEPS: list[tuple[str, str]] = [
 SECTIONS = ["logs", "privacy", "tools", "system", "findings", "audit"]
 TEXT_LIMIT = 50 * 1024 * 1024      # larger tool files are copied, not scanned line by line
 BINARY_SUFFIXES = {".pcap", ".pcapng", ".gz", ".tgz", ".zst", ".xz", ".bz2", ".7z", ".zip", ".tar", ".bin", ".png", ".jpg"}
+# An Ubuntu (apport) .crash report can carry the whole core, base64 encoded, in a "CoreDump:" field. It is
+# valid text and scans clean, so a report with one is treated like a binary dump.
+_CORE_DUMP_FIELD = re.compile(r"^CoreDump:")
 
 _building: set[str] = set()        # job ids being packaged by this process
 _lock = threading.Lock()
@@ -570,10 +573,18 @@ def _read_text(src: Path) -> tuple[Optional[list[str]], Optional[str]]:
         return None, "binary file: it cannot be scanned or masked"
     if src.stat().st_size > TEXT_LIMIT:
         return None, f"larger than {TEXT_LIMIT // (1024 * 1024)} MB: too large to scan"
+    data = src.read_bytes()
+    # A small or mostly-zero dump can still decode as UTF-8, so a NUL byte marks a file as binary too.
+    if b"\x00" in data:
+        return None, "binary file (contains NUL bytes): it cannot be scanned or masked"
     try:
-        return src.read_text(encoding="utf-8").splitlines(keepends=True), None
+        text = data.decode("utf-8")
     except UnicodeDecodeError:
         return None, "not UTF-8 text: it cannot be scanned or masked"
+    lines = text.splitlines(keepends=True)
+    if any(_CORE_DUMP_FIELD.match(line) for line in lines):
+        return None, "crash report with an embedded core dump: it cannot be scanned or masked"
+    return lines, None
 
 
 def _scan_artifact(src: Path, dest: Path, masked: bool) -> tuple[bool, ArtifactScan]:
@@ -698,7 +709,11 @@ def _step_tools(ctx: _Ctx, step: Step) -> None:
                 # to this run, then enforce containment in either case.
                 if not _inside(src, job_root):
                     src = job_root / src
-            name = src.name
+            # Keep a file's folders under its tool's own folder (core dumps are filed by node, pod and
+            # container); a file elsewhere in the run keeps just its name.
+            tool_root = job_root / tool
+            name = src.resolve().relative_to(tool_root.resolve()).as_posix() if _inside(src, tool_root) \
+                else src.name
             if not _inside(src, job_root):
                 step.issues.append(Issue(f"{tool}: {name}", "Left out: the file is outside this run's folder."))
                 continue
@@ -765,7 +780,8 @@ SYSTEM_ITEMS: list[tuple[str, str, str]] = [
     ("prometheus", "Prometheus databases",
      "A collector that snapshots the Prometheus TSDB (admin snapshot API or copy from its volume) on the live cluster."),
     ("core_dumps", "Core Dump folder files",
-     "A collector that reads the core dump folder on the live node(s); its path on the system is not yet known."),
+     "Run the Core dump files tool (off unless CORE_DUMPS_ENABLED is set; needs a reason). Binary dumps "
+     "cannot be masked, so only an unmasked export includes them."),
     ("firewall", "Firewall settings (printed)",
      "A collector that prints the firewall rules on the live node(s) (command and privileges to be confirmed)."),
 ]
@@ -814,12 +830,20 @@ def _csv_sources(db: Session, job: Optional[Job]) -> list[Path]:
     return [p for p in (Path(r.local_path) for r in rows if r.local_path) if p.is_file()]
 
 
+def _has_core_dumps(job: Optional[Job]) -> bool:
+    """The run's core dump tool collected at least one file (besides its manifest)."""
+    if job is None:
+        return False
+    return any(Path(a).name != "core_dumps.json" for r in read_results(job.id)
+               if r.get("tool") == "core_dumps" and not r.get("error") for a in r.get("artifact_paths", []))
+
+
 def system_preview(db: Session, job: Optional[Job]) -> list[dict]:
     """Per troubleshooting file: can an export collect it now, and if not, what is needed.
     Same checks the export makes, without collecting anything."""
     from app.config import settings
     have = {"wireshark_pcap": bool(_pcaps(job)), "log_export_csv": bool(_csv_sources(db, job)),
-            "cms_logs": bool(settings.cms_base_url)}
+            "cms_logs": bool(settings.cms_base_url), "core_dumps": _has_core_dumps(job)}
     return [{"key": k, "label": label, "available": have.get(k, False),
              "needed": None if have.get(k) else needed} for k, label, needed in SYSTEM_ITEMS]
 
@@ -828,6 +852,11 @@ def _step_system(ctx: _Ctx, step: Step) -> None:
     sys_dir = ctx.work / "system"
     got: dict[str, list[str]] = {k: [] for k, _, _ in SYSTEM_ITEMS}
     got["wireshark_pcap"] = [f"tools/{t}/{p.name}" for t, p in _pcaps(ctx.job)]   # scanned with the tools' files
+    # Core dumps the tools step put in the zip (a masked export leaves binary dumps out).
+    core_dir = ctx.work / "tools" / "core_dumps"
+    got["core_dumps"] = sorted(f"tools/core_dumps/{p.relative_to(core_dir).as_posix()}"
+                               for p in core_dir.rglob("*") if p.is_file() and p.name != "core_dumps.json") \
+        if core_dir.is_dir() else []
     scans: list[dict] = []
     for src in _csv_sources(ctx.db, ctx.job):
         ok, scan = _scan_artifact(src, sys_dir / "log_export_csv" / src.name, ctx.status.masked)
