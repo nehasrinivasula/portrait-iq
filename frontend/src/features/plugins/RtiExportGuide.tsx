@@ -104,7 +104,7 @@ export const RTI_SETUP_STEPS: GuideStep[] = [
       "Download the RTI tools image below. It is large (~10 GB), so download it once and keep it. It already includes RTI Admin Console, RTI Monitor and the secure-DDS files, so there is nothing else to install.",
       "On your laptop, install a container runtime (Docker Desktop or Podman) and a VNC viewer.",
       "Load the image with `docker load -i rti-tools.tar`.",
-      "Start it with `docker run -d --name rtitools-gui -p 127.0.0.1:5901:5901 -v ~/rti-out:/home/developer/rti-out axone-umf-rtitools:router-certs`. It starts a VNC desktop with the tools inside, and shares the `rti-out` folder in your home folder with it, which is where you will save the two export files. On Windows, replace `~/rti-out` with the full path of a folder you made, for example `C:\\Users\\you\\rti-out`.",
+      "Start it with `docker run -d --name rtitools-gui -p 127.0.0.1:5901:5901 -v ~/rti-out:/home/developer/rti-out axone-umf-rtitools:router-certs`. It starts a VNC desktop with the tools inside, and shares the `rti-out` folder in your home folder with it, which is where you will save the two export files. On Windows, replace `~/rti-out` with the full path of a folder you made, for example `C:\\Users\\you\\rti-out`. On an Apple Silicon Mac, Docker prints a warning that the image's platform (linux/amd64) does not match the host. The tools run under emulation, so you can ignore it.",
       "Connect your VNC viewer to `localhost:5901`. RTI Admin Console and RTI Monitor open there.",
     ],
   },

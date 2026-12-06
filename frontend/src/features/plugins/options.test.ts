@@ -131,6 +131,7 @@ describe("RTI guide shared folder", () => {
     const { RTI_SETUP_STEPS } = await import("./RtiExportGuide");
     const run = RTI_SETUP_STEPS.flatMap((s) => s.items).find((i) => i.includes("docker run"))!;
     expect(run).toContain("-v ~/rti-out:/home/developer/rti-out");
+    expect(run).toMatch(/Apple Silicon/);
   });
 });
 
