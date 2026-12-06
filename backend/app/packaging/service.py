@@ -763,27 +763,29 @@ def _step_tools(ctx: _Ctx, step: Step) -> None:
 
 
 # The troubleshooting files teams ask for. (key, what it is, what is needed to collect it.)
-# Only the two with a collector or source today are filled in; the rest are listed as missing
-# in system/manifest.json so the gap is visible in every export.
+# Any that could not be collected are listed as missing in system/manifest.json, so the gap is
+# visible in every export.
 SYSTEM_ITEMS: list[tuple[str, str, str]] = [
     ("rti_monitor_ser", "RTI Monitor *.ser",
-     "A collector that exports the Monitor's .ser from the live RTI host (needs cluster/host access)."),
+     "Run the UMF RTI tool in import mode with the Monitor's saved .ser. It is binary and cannot be "
+     "masked, so only an unmasked export includes it."),
     ("rti_adminconsole_xml", "RTI AdminConsole *.xml (discovery details)",
-     "A collector that exports the AdminConsole discovery XML from the live RTI host."),
+     "Run the UMF RTI tool in import mode with the AdminConsole discovery XML."),
     ("wireshark_pcap", "Wireshark saved *.pcap",
-     "Included when the run's packet-capture tool produced one; hand-saved captures need an upload linked to the run."),
+     "Included when the run's packet-capture tool produced one and the export is unmasked (a capture "
+     "cannot be masked); hand-saved captures need an upload linked to the run."),
     ("log_export_csv", "Log Export API logs (CSV)",
      "Included from CSVs already pulled from the Log Export API; needs a live pull (port 9200) when none exist."),
     ("cms_logs", "CMS logs via API",
      "CMS_BASE_URL set and the server reachable (and its auth, if any, which is not known yet). "
      "Downloads the newest existing snap as a tar; a tar cannot be masked, so export with masking off."),
     ("prometheus", "Prometheus databases",
-     "A collector that snapshots the Prometheus TSDB (admin snapshot API or copy from its volume) on the live cluster."),
+     "Run the Prometheus TSDB export tool. The archive cannot be masked, so only an unmasked export includes it."),
     ("core_dumps", "Core Dump folder files",
      "Run the Core dump files tool (off unless CORE_DUMPS_ENABLED is set; needs a reason). Binary dumps "
      "cannot be masked, so only an unmasked export includes them."),
     ("firewall", "Firewall settings (printed)",
-     "A collector that prints the firewall rules on the live node(s) (command and privileges to be confirmed)."),
+     "Run the Firewall settings tool."),
 ]
 
 
@@ -812,13 +814,24 @@ def _add_cms_snap(ctx: _Ctx, sys_dir: Path, got: dict[str, list[str]], step: Ste
         step.issues.append(Issue("CMS logs", str(e)))
 
 
-def _pcaps(job: Optional[Job]) -> list[tuple[str, Path]]:
-    """(tool, file) for each packet capture the run's tools saved; the tools step copies them to tools/<tool>/."""
+# Troubleshooting items a run's own tools produce: key -> does this (tool, file) count.
+FROM_TOOLS = {
+    "rti_monitor_ser": lambda t, p: t == "rti" and p.suffix.lower() == ".ser",
+    "rti_adminconsole_xml": lambda t, p: t == "rti" and p.suffix.lower() == ".xml",
+    "wireshark_pcap": lambda t, p: p.suffix.lower() in (".pcap", ".pcapng"),
+    "prometheus": lambda t, p: t == "prometheus_tsdb" and p.name.startswith("prometheus_tsdb.tar"),
+    "core_dumps": lambda t, p: t == "core_dumps" and p.name != "core_dumps.json",
+    "firewall": lambda t, p: t == "firewall" and p.name == "firewall-info.txt",
+}
+
+
+def _run_files(job: Optional[Job]) -> list[tuple[str, Path]]:
+    """(tool, file) for each file the run's tools saved that is still in the run's folder."""
     if job is None:
         return []
     root = job_output_dir(job.id)
     found = ((str(r.get("tool", "unknown")), root / a) for r in read_results(job.id) for a in r.get("artifact_paths", []))
-    return [(t, p) for t, p in found if p.suffix.lower() in (".pcap", ".pcapng") and _inside(p, root) and p.is_file()]
+    return [(t, p) for t, p in found if _inside(p, root) and p.is_file()]
 
 
 def _csv_sources(db: Session, job: Optional[Job]) -> list[Path]:
@@ -830,20 +843,13 @@ def _csv_sources(db: Session, job: Optional[Job]) -> list[Path]:
     return [p for p in (Path(r.local_path) for r in rows if r.local_path) if p.is_file()]
 
 
-def _has_core_dumps(job: Optional[Job]) -> bool:
-    """The run's core dump tool collected at least one file (besides its manifest)."""
-    if job is None:
-        return False
-    return any(Path(a).name != "core_dumps.json" for r in read_results(job.id)
-               if r.get("tool") == "core_dumps" and not r.get("error") for a in r.get("artifact_paths", []))
-
-
 def system_preview(db: Session, job: Optional[Job]) -> list[dict]:
     """Per troubleshooting file: can an export collect it now, and if not, what is needed.
     Same checks the export makes, without collecting anything."""
     from app.config import settings
-    have = {"wireshark_pcap": bool(_pcaps(job)), "log_export_csv": bool(_csv_sources(db, job)),
-            "cms_logs": bool(settings.cms_base_url), "core_dumps": _has_core_dumps(job)}
+    files = _run_files(job)
+    have = {k: any(match(t, p) for t, p in files) for k, match in FROM_TOOLS.items()}
+    have.update(log_export_csv=bool(_csv_sources(db, job)), cms_logs=bool(settings.cms_base_url))
     return [{"key": k, "label": label, "available": have.get(k, False),
              "needed": None if have.get(k) else needed} for k, label, needed in SYSTEM_ITEMS]
 
@@ -851,12 +857,11 @@ def system_preview(db: Session, job: Optional[Job]) -> list[dict]:
 def _step_system(ctx: _Ctx, step: Step) -> None:
     sys_dir = ctx.work / "system"
     got: dict[str, list[str]] = {k: [] for k, _, _ in SYSTEM_ITEMS}
-    got["wireshark_pcap"] = [f"tools/{t}/{p.name}" for t, p in _pcaps(ctx.job)]   # scanned with the tools' files
-    # Core dumps the tools step put in the zip (a masked export leaves binary dumps out).
-    core_dir = ctx.work / "tools" / "core_dumps"
-    got["core_dumps"] = sorted(f"tools/core_dumps/{p.relative_to(core_dir).as_posix()}"
-                               for p in core_dir.rglob("*") if p.is_file() and p.name != "core_dumps.json") \
-        if core_dir.is_dir() else []
+    # Files the tools step put in the zip under tools/<tool>/ (a masked export leaves binary ones out).
+    tools_dir = ctx.work / "tools"
+    in_zip = [p.relative_to(tools_dir) for p in tools_dir.rglob("*") if p.is_file()] if tools_dir.is_dir() else []
+    for k, match in FROM_TOOLS.items():
+        got[k] = sorted(f"tools/{r.as_posix()}" for r in in_zip if len(r.parts) > 1 and match(r.parts[0], r))
     scans: list[dict] = []
     for src in _csv_sources(ctx.db, ctx.job):
         ok, scan = _scan_artifact(src, sys_dir / "log_export_csv" / src.name, ctx.status.masked)

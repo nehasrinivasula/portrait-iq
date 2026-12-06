@@ -47,14 +47,22 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .app-nav a[aria-current="page"] { background: #fff; color: var(--primary); }
 .app-header :focus-visible { outline-color: #fff; }
 .app-header > span { display: inline-flex; align-items: center; gap: 18px; }
-/* Header labels never break mid-word; below 900px the nav moves to its own full-width row. */
+/* Header labels never break mid-word. Below 1240px the items tighten so all six tabs and the
+   user controls still fit on one row; below 1040px the nav moves to its own full-width row. */
 .app-header { flex-wrap: wrap; row-gap: 8px; }
 .app-header > strong, .app-nav a, .header-link, .app-header .btn { white-space: nowrap; }
-@media (max-width: 900px) {
+@media (max-width: 1240px) {
+  .app-header { padding: 12px 16px; gap: 10px; }
+  .app-nav { gap: 2px; }
+  .app-nav a, .app-header .header-link { padding: 10px; }
+  .app-header > span { gap: 10px; }
+}
+@media (max-width: 1040px) {
   .app-nav { order: 3; width: 100%; overflow-x: auto; scrollbar-width: none; }
-  .app-nav a { padding: 10px 12px; }
   .app-header > span { gap: 8px; }
 }
+/* Phone width: the name gives way so Sign out stays on screen. */
+@media (max-width: 560px) { .header-user { display: none; } }
 .header-link {
   color: #fff; text-decoration: none; font-weight: 600; min-height: 44px; padding: 8px 14px;
   display: inline-flex; align-items: center; border-radius: 6px;

@@ -618,6 +618,54 @@ def test_preview_lists_system_files_with_what_is_needed(env):
     assert sysf["firewall"]["available"] is False and sysf["firewall"]["needed"]
 
 
+def _seed_new_tool_files():
+    """The RTI import's .xml and .ser, a TSDB archive and the firewall printout, as the run saved them."""
+    _seed_tsdb_archive()
+    out = job_output_dir("job-1")
+    (out / "rti").mkdir(exist_ok=True)
+    (out / "rti" / "rti_admin_console.xml").write_text("<discovery/>")
+    (out / "rti" / "rti_monitor.ser").write_bytes(b"\xac\xed\x00\x05session")
+    (out / "firewall").mkdir(exist_ok=True)
+    (out / "firewall" / "firewall-info.txt").write_text("external (active)\n")
+    results_path = out / "results.json"
+    results = [r for r in json.loads(results_path.read_text()) if r["tool"] != "rti"]
+    results += [{"tool": "rti", "summary": "2 imported", "warnings": [],
+                 "artifact_paths": [str(out / "rti" / "rti_admin_console.xml"), str(out / "rti" / "rti_monitor.ser")]},
+                {"tool": "firewall", "summary": "captured", "warnings": [],
+                 "artifact_paths": [str(out / "firewall" / "firewall-info.txt")]}]
+    results_path.write_text(json.dumps(results))
+
+
+NEW_TOOL_ITEMS = {"rti_monitor_ser": "tools/rti/rti_monitor.ser",
+                  "rti_adminconsole_xml": "tools/rti/rti_admin_console.xml",
+                  "prometheus": "tools/prometheus_tsdb/prometheus_tsdb.tar.gz",
+                  "firewall": "tools/firewall/firewall-info.txt",
+                  "wireshark_pcap": "tools/tshark/capture.pcap"}
+
+
+def test_preview_marks_files_from_the_runs_tools_ready(env):
+    client, _ = env
+    _seed_new_tool_files()
+    sysf = {x["key"]: x for x in client.get("/api/jobs/job-1/package/preview").json()["system"]}
+    for key in NEW_TOOL_ITEMS:
+        assert sysf[key]["available"] is True and sysf[key]["needed"] is None, key
+
+
+def test_manifest_lists_new_tool_files_only_when_they_are_in_the_zip(env):
+    client, _ = env
+    _seed_new_tool_files()
+    export(client, mask=False)
+    z = open_zip(client)
+    manifest = {m["key"]: m for m in json.loads(z.read("system/manifest.json"))}
+    for key, path in NEW_TOOL_ITEMS.items():
+        assert manifest[key]["status"] == "included" and manifest[key]["files"] == [path] and path in z.namelist()
+
+    export(client)                                                  # masked: binary files are left out
+    manifest = {m["key"]: m for m in json.loads(open_zip(client).read("system/manifest.json"))}
+    assert {k for k in NEW_TOOL_ITEMS if manifest[k]["status"] == "included"} == {"rti_adminconsole_xml", "firewall"}
+    assert all(manifest[k]["needed"] for k in ("rti_monitor_ser", "prometheus", "wireshark_pcap"))
+
+
 def test_each_export_step_records_when_it_started_and_finished(env):
     client, _ = env
     s = export(client)
