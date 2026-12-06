@@ -1,0 +1,57 @@
+# SCRUM-131 TSDB viewer: a throwaway, offline Prometheus serving an exported
+# prometheus_tsdb archive, with Grafana provisioned to graph it.
+#
+# Driven by load-tsdb.sh, which extracts the archive, sets TSDB_DIR to the
+# extracted data dir, and brings this up. Both services bind to localhost only.
+# Versions match the lab (Prometheus 3.5.0, Grafana 12.3.0) so blocks replay.
+name: tsdb-viewer
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    container_name: tsdb-viewer-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # Retention is the #1 "no data" trap: captured blocks are older than the
+      # default 15d and would be pruned on startup. Keep everything.
+      - --storage.tsdb.retention.time=10y
+      - --storage.tsdb.retention.size=0
+      # Help the last point render on sparse historical windows.
+      - --query.lookback-delta=10m
+      - --web.listen-address=:9090
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      # The loader points TSDB_DIR at the extracted TSDB (the dir holding the
+      # numbered blocks + wal/ + chunks_head/). Mounted rw: it is a throwaway
+      # copy and Prometheus replays the WAL / may write chunks_head on startup.
+      - ${TSDB_DIR:-./data/tsdb}:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"   # localhost only -- this is PHI-bearing data
+    restart: "no"
+
+  grafana:
+    image: grafana/grafana:12.3.0
+    container_name: tsdb-viewer-grafana
+    depends_on:
+      - prometheus
+    environment:
+      # Land on the starter dashboard (no time range -- the loader deep-links it).
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/provisioning/dashboards-json/tsdb-node-health.json
+      # No login wall; anonymous Editor so the analyst can build ad-hoc panels.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Editor
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      # Never phone home (air-gapped).
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_USERS_DEFAULT_THEME: light
+    volumes:
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana/dashboards:/etc/grafana/provisioning/dashboards-json:ro
+    ports:
+      - "127.0.0.1:3000:3000"   # localhost only
+    restart: "no"

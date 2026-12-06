@@ -8,6 +8,8 @@ import LogsPage from "./features/logs/LogsPage";
 import AuditPage from "./features/audit/AuditPage";
 import JobResultsPage from "./features/jobs/JobResultsPage";
 import ToolRoute from "./features/jobs/ToolResultPage";
+import GrafanaViewPage from "./features/jobs/GrafanaViewPage";
+import TsdbViewerPage from "./features/jobs/TsdbViewerPage";
 import TimelinePage from "./features/jobs/TimelinePage";
 import ExportPage from "./features/export/ExportPage";
 import ConnectionSetupPage from "./features/connect/ConnectionSetupPage";
@@ -32,8 +34,10 @@ export default function App() {
             <Route path="connect" element={<ConnectionSetupPage />} />
             <Route path="run" element={<RunPage />} />
             <Route path="logs" element={<LogsPage />} />
+            <Route path="grafana" element={<GrafanaViewPage />} />
             <Route path="audit" element={<AuditPage />} />
             <Route path="jobs/:jobId/results" element={<JobResultsPage />} />
+            <Route path="jobs/:jobId/results/prometheus_tsdb/viewer" element={<TsdbViewerPage />} />
             <Route path="jobs/:jobId/results/:tool" element={<ToolRoute />} />
             <Route path="jobs/:jobId/timeline" element={<TimelinePage />} />
             <Route path="jobs/:jobId/export" element={<ExportPage />} />

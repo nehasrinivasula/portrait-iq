@@ -205,6 +205,57 @@ class PodRunner:
                 safe_reason="Could not start the diagnostic's pod.",
             ) from None
 
+    def create_manifest(self, *, name: str, tool: str, job_id: str | None,
+                        spec: dict, deadline_s: int) -> None:
+        """Create an arbitrary labelled pod from `spec` (containers,
+        initContainers, volumes, securityContext, ...). Unlike create(), which
+        builds a single-container 'sleep + exec' tool pod, this lets a caller
+        compose a multi-container pod -- the TSDB viewer (SCRUM-131) runs
+        Prometheus + Grafana together. The pod still carries the tool labels, so
+        the cleanup prompt, sweep() and `make undeploy` find and remove it, and
+        still gets the hardened pod-level defaults (no service-account token, no
+        service-link env, never restarts, bounded lifetime)."""
+        labels = {
+            **TOOL_LABELS,
+            "portrait-iq/tool": tool.replace("_", "-"),
+            "portrait-iq/job": job_id or "adhoc",
+        }
+        body = {
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {"name": name, "labels": labels},
+            "spec": {
+                "restartPolicy": "Never",
+                "activeDeadlineSeconds": deadline_s,
+                "automountServiceAccountToken": False,
+                "enableServiceLinks": False,
+                "terminationGracePeriodSeconds": 5,
+                "dnsPolicy": "ClusterFirst",
+                **spec,
+            },
+        }
+        try:
+            self.api.create_namespaced_pod(self.namespace, body, _request_timeout=API_TIMEOUT_S)
+        except ApiException as e:
+            raise PluginError(
+                f"could not create the {tool} pod: {_api_message(e)}",
+                safe_reason="Could not start the viewer's pod.",
+            ) from None
+
+    def read_pod_ip(self, name: str) -> str | None:
+        """The pod's own IP (podIP), once assigned -- what another in-cluster pod
+        (the backend) uses to reach a port on this pod. None until scheduled."""
+        try:
+            pod = self.api.read_namespaced_pod(name, self.namespace, _request_timeout=API_TIMEOUT_S)
+        except ApiException as e:
+            if e.status == 404:
+                return None
+            raise PluginError(
+                f"could not read pod {name}: {_api_message(e)}",
+                safe_reason="Could not check on the viewer's pod.",
+            ) from None
+        return getattr(pod.status, "pod_ip", None) or None
+
     def wait_running(self, name: str, timeout_s: int) -> str:
         """Wait for the pod to run, or fail with why it is still pending
         (e.g. 'Unschedulable: ... Too many pods' or 'ErrImageNeverPull').

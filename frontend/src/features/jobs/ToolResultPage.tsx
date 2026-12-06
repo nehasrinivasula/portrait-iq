@@ -110,6 +110,16 @@ function ToolResultPage() {
         <p className="muted">{running ? `${name} has not finished yet…` : `${name} produced no result in this run. It may not have been selected, or the run stopped before it started.`}</p>
       )}
 
+      {tool === "prometheus_tsdb" && mine && !("error" in mine) && (
+        <section aria-labelledby="viewer-head">
+          <h2 id="viewer-head">See the metrics</h2>
+          <p className="muted">Opens the exported data as Grafana graphs, in the app. It runs on the cluster and takes a minute to start.</p>
+          <Link className="btn" to={`/jobs/${encodeURIComponent(jobId)}/results/prometheus_tsdb/viewer`} state={{ autoStart: true }}>
+            View in Grafana
+          </Link>
+        </section>
+      )}
+
       {others.length > 0 && (
         <section aria-labelledby="others-head">
           <h2 id="others-head">Other tools in this run</h2>
