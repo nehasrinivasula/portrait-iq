@@ -205,9 +205,6 @@ class Settings(BaseSettings):
     # (job_output_dir must live under this mount).
     prometheus_tsdb_data_pvc: str = "portrait-iq-data"
     prometheus_tsdb_data_mount: str = "/data"
-    # "full" exports the whole database; a duration like "7d" is reserved for
-    # a future windowed export and is rejected until implemented.
-    prometheus_tsdb_scope: str = "full"
     # Compressor run inside the tool pod; must exist in the image. gzip ships
     # in the netshoot image; zstd does not, so it's the reliable default (the
     # TSDB is already compressed, so the ratio difference is small anyway).
@@ -220,6 +217,21 @@ class Settings(BaseSettings):
     prometheus_tsdb_max_output_mb: int = 30000
     # tar + compress of a multi-GB TSDB can take many minutes.
     prometheus_tsdb_timeout_seconds: int = 3600
+    # The export now works from a Prometheus SNAPSHOT (consistent, immutable) via
+    # the admin API, so the tool pod is NON-privileged: it reads the snapshot's
+    # world-readable blocks (owner uid below) and self-cleans. These enable it:
+    #   prometheus_url            -- in-cluster Prometheus, for POST .../admin/tsdb/snapshot
+    #                                (needs --web.enable-admin-api on that Prometheus).
+    #   snapshots_hostpath        -- node path to <tsdb.path>/snapshots; empty derives it
+    #                                from the hostpath as <hostpath>/prometheus-db/snapshots.
+    #   tsdb_uid                  -- uid that owns the TSDB files (Prometheus's user); the
+    #                                tool pod runs as this, so it can read + delete its snapshot.
+    #   output_gid                -- the backend's fsGroup; the tool pod uses it so a non-root
+    #                                process can still write the archive to the data PVC.
+    prometheus_tsdb_prometheus_url: str = ""
+    prometheus_tsdb_snapshots_hostpath: str = ""
+    prometheus_tsdb_tsdb_uid: int = 1000
+    prometheus_tsdb_output_gid: int = 10001
 
     # -- TSDB viewer (SCRUM-131) -------------------------------------------
     # An exported prometheus_tsdb archive can't be read by Grafana directly, so

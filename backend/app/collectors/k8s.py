@@ -123,6 +123,7 @@ class PodRunner:
         add_capabilities: tuple[str, ...] = (),
         tmp_size_mb: int = 64,
         run_as_user: int | None = None,
+        fs_group: int | None = None,
         extra_volumes: tuple[dict, ...] = (),
         extra_mounts: tuple[dict, ...] = (),
         secret_mount: tuple[str, str] | None = None,
@@ -182,6 +183,11 @@ class PodRunner:
                 "volumes": volumes,
             },
         }
+        if fs_group is not None:
+            # Pod-level fsGroup makes mounted volumes (the data PVC) group-owned
+            # and group-writable, so a NON-root tool pod can still write the export
+            # archive to the backend-owned volume (SCRUM-105 snapshot export).
+            body["spec"]["securityContext"] = {"fsGroup": fs_group}
         if secret_mount is not None:
             secret_name, mount_path = secret_mount
             # Read-only, and the key is 0444 inside this single-use tool pod.
