@@ -101,6 +101,12 @@ class FakeRunner:
     def wait_running(self, name, timeout_s):
         if self.fail_start:
             raise PluginError("pod stuck in ContainerCreating")
+        # Like the kubelet with hostPath type Directory: a missing folder keeps the pod from starting.
+        kw = next(c for c in self.created if c["name"] == name)
+        node = kw["node_name"] or "default"
+        for v in kw["extra_volumes"]:
+            if "hostPath" in v and not (self.node_root / node / v["hostPath"]["path"].lstrip("/")).is_dir():
+                raise PluginError(f"pod stuck in ContainerCreating: {v['name']} is not a directory")
         return ""
 
     def exec(self, name, argv, timeout_s):
@@ -383,8 +389,43 @@ def test_a_reader_that_cannot_start_fails_with_a_safe_reason(tmp_path, enabled, 
     with pytest.raises(PluginError) as e:
         c.run("192.0.2.3")
     assert "folder may be missing" in e.value.safe_reason
+    # It tried once more without the host folder; both pods are removed.
+    assert len(runner.created) == 2
+    assert not any(m["mountPath"] == "/src/host/var-crash" for m in runner.created[1]["extra_mounts"])
     c.cleanup()
-    assert runner.deleted == [runner.created[0]["name"]]
+    assert sorted(runner.deleted) == sorted(kw["name"] for kw in runner.created)
+
+
+def test_a_missing_host_folder_is_skipped_and_containers_are_still_read(tmp_path, enabled, cluster):
+    """SUSE Linux Enterprise Micro may have no /var/crash: the tool still collects the container dumps."""
+    root, api = cluster
+    shutil.rmtree(root / "node-a" / "var" / "crash")
+    runner = FakeRunner(api, root)
+    c = collector(tmp_path, runner)
+    result = c.run("192.0.2.3")
+    got = {Path(p).relative_to(c.output_dir).as_posix() for p in result.artifact_paths}
+    assert got == {"node-a/pods/pm/view-pod-7f9/view/core.view.123",
+                   "node-a/pods/pm/source-pod-1/source/core.source.9", "core_dumps.json"}
+    assert any("/var/crash" in w and "skipped" in w for w in result.warnings)
+    assert "0 from the host's crash folder, 2 from 2 containers" in result.summary
+    # The first pod (with the host folder) was removed before the second started.
+    first, second = runner.created
+    assert runner.deleted == [first["name"]]
+    assert {m["mountPath"] for m in second["extra_mounts"] if m["mountPath"].startswith("/src/")} == {
+        "/src/pods/pm/view-pod-7f9/view", "/src/pods/pm/source-pod-1/source"}
+    c.cleanup()
+    assert sorted(runner.deleted) == sorted([first["name"], second["name"]])
+
+
+def test_a_node_with_only_a_missing_host_folder_finds_nothing(tmp_path, enabled):
+    root = tmp_path / "nodes"
+    (root / "node-a").mkdir(parents=True)
+    runner = FakeRunner(FakeApi({}), root)
+    c = collector(tmp_path, runner)
+    result = c.run("192.0.2.3")
+    assert result.summary == "No core dump files found."
+    assert any("/var/crash" in w and "skipped" in w for w in result.warnings)
+    assert len(runner.created) == 1 and runner.deleted == [runner.created[0]["name"]]
 
 
 def test_an_unfinished_copy_keeps_what_was_copied(tmp_path, enabled, cluster):

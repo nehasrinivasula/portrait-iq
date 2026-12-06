@@ -294,8 +294,7 @@ class CoreDumpsCollector(Collector):
                 .replace("__MAXF__", str(max_file)).replace("__LEFT__", str(left))
                 .replace("__MAXFILES__", str(MAX_FILES)))
 
-    def _read_node(self, node: Optional[str], sources: list[Source], out: Path,
-                   max_file: int, left: int) -> tuple[list[dict], list[str]]:
+    def _create_reader(self, node: Optional[str], sources: list[Source]) -> str:
         timeout = settings.core_dumps_timeout_seconds
         pod = k8s.pod_name(self.name, self.job_id)
         self._pods.append(pod)                         # first, so cleanup() finds it
@@ -321,13 +320,48 @@ class CoreDumpsCollector(Collector):
                 f"core_dumps reader pod did not start on {node or 'a node'}: {e}",
                 safe_reason="The core dump reader could not start: a folder may be missing on the node.",
             ) from None
+        return pod
+
+    def _start_reader(self, node: Optional[str], sources: list[Source]) -> tuple[Optional[str], list[Source], list[str]]:
+        """Start the reader for a node: (pod, the sources it mounts, warnings).
+
+        A hostPath of type Directory stops the pod from starting when the folder is missing. The container
+        folders are volumes of pods running on this node, so they exist; the host's crash folder may not (it
+        is not created on every OS). So if the pod cannot start, it is tried once more without the host
+        folder, and the host folder is reported as skipped. The pod is None when nothing is left to read."""
+        try:
+            return self._create_reader(node, sources), sources, []
+        except PluginError:
+            rest = [s for s in sources if s.kind != "host"]
+            if len(rest) == len(sources):
+                raise                                  # no host folder to blame
+            self._delete_pod(self._pods.pop())
+        where = node or "the node"
+        warning = (f"The host's crash folder {settings.core_dumps_host_path} could not be read on {where} "
+                   "(it may not exist there), so it was skipped.")
+        if not rest:
+            return None, [], [warning]
+        return self._create_reader(node, rest), rest, [warning]
+
+    def _delete_pod(self, pod: str) -> None:
+        try:
+            self._runner.delete(pod)
+        except Exception:                              # cleanup() tries again; never fail the run on it
+            self._pods.append(pod)
+
+    def _read_node(self, node: Optional[str], sources: list[Source], out: Path,
+                   max_file: int, left: int) -> tuple[list[dict], list[str], list[Source]]:
+        """Copy one node's folders: (entries, warnings, the sources that were read)."""
+        timeout = settings.core_dumps_timeout_seconds
+        pod, sources, warnings = self._start_reader(node, sources)
+        if pod is None:
+            return [], warnings, []
         res = self._runner.exec(pod, ["sh", "-c", self._copy_script(out, max_file, left)], timeout)
         entries, finished = parse_listing(res.stdout)
-        warnings = []
         if res.exit_code != 0 or not finished:
             warnings.append(f"Reading the core dump folders on {node or 'the node'} did not finish; "
                             "the files listed were collected.")
-        return entries, warnings
+        return entries, warnings, sources
 
     def run(self, target_ip: str) -> CollectorResult:
         out_dir = self.require_output_dir()
@@ -347,7 +381,7 @@ class CoreDumpsCollector(Collector):
         for node, sources in by_node.items():
             node_dir = safe_name(node) if node else "node"
             try:
-                entries, w = self._read_node(node, sources, out_dir / node_dir, max_file, left)
+                entries, w, sources = self._read_node(node, sources, out_dir / node_dir, max_file, left)
             except PluginError as e:
                 if len(by_node) == 1:
                     raise

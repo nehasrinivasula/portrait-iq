@@ -115,6 +115,9 @@ Limits (R-4): a file over `CORE_DUMPS_MAX_FILE_MB` is skipped; the copy stops at
 `CORE_DUMPS_MAX_TOTAL_MB` or the run's `max_output_mb`, whichever is smaller; at
 most 1000 files per node. Every skip is in `warnings` and `core_dumps.json`.
 Finding nothing is a success ("No core dump files found.").
+If the host's crash folder is missing on a node (it is not created on every OS),
+the reader pod cannot mount it; the tool tries once more without it, still reads
+the container folders and says in `warnings` that the host folder was skipped.
 
 Privacy: binary dumps cannot be scanned or masked, so a masked export leaves them
 out and says so; an unmasked one includes them and `privacy/report.json` lists
