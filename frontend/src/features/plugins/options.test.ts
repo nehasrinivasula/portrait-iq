@@ -119,7 +119,7 @@ describe("RTI export guide (SCRUM-123)", () => {
     // The dialogs browse the container's disk, so files go to the shared folder, not a laptop path.
     expect(text).toContain("/home/developer/rti-out/discovery-data.xml");
     expect(text).toContain("/home/developer/rti-out/monitor-session.ser");
-    expect(text).not.toMatch(/Desktop/);
+    expect(text).not.toMatch(/on your Desktop/);   // the dialogs browse the container's disk
   });
 
   it("generates a ready-made QoS config with domains + WAN ports pre-filled", async () => {
@@ -139,13 +139,16 @@ describe("RTI export guide (SCRUM-123)", () => {
 });
 
 describe("RTI guide Monitor launch", () => {
-  it("tells people how to start Monitor, since the desktop has no icon for it", async () => {
+  it("gives Monitor a desktop icon, since the tools image only ships one for Admin Console", async () => {
     const { RTI_GUIDE_STEPS, RTI_SETUP_STEPS } = await import("./RtiExportGuide");
+    const icon = "launch_admin.desktop > /home/developer/Desktop/launch_monitor.desktop";
     const monitor = RTI_GUIDE_STEPS.find((s) => /Monitor/.test(s.title))!.items.join("\n");
-    expect(monitor).toContain("docker exec -d -e DISPLAY=:1 rtitools-gui /opt/rti_connext_dds/bin/geRunRTICommand.sh rtimonitor");
+    expect(monitor).toMatch(/Double-click RTI Monitor/);
+    expect(monitor).toContain(icon);            // the fallback for tools started without it
     expect(monitor).not.toMatch(/in the tools' desktop/);
     const setup = RTI_SETUP_STEPS.flatMap((s) => s.items).join("\n");
-    expect(setup).not.toMatch(/Admin Console and RTI Monitor open there/);
+    expect(setup).toContain(icon);              // part of the first-time setup
+    expect(setup).not.toMatch(/does not, and you start it/);
   });
 });
 

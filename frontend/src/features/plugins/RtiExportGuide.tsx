@@ -96,6 +96,10 @@ ${profiles}
 // container image (RTI Connext 6.1.2 Admin Console + Monitor + secure-DDS files,
 // with a VNC desktop), so the FE downloads + runs it rather than installing
 // anything. Someone who already has it running starts at the export.
+// The tools image ships an Admin Console icon but none for Monitor. This copies the
+// Admin Console launcher with its name and command swapped, so both tools open from the desktop.
+const ADD_MONITOR_ICON = "`docker exec rtitools-gui sh -c \"sed 's/rtiadminconsole/rtimonitor/; s/Admin Console/RTI Monitor/' /home/developer/Desktop/launch_admin.desktop > /home/developer/Desktop/launch_monitor.desktop && chmod 755 /home/developer/Desktop/launch_monitor.desktop\"`";
+
 export const RTI_SETUP_STEPS: GuideStep[] = [
   {
     title: "Get the RTI tools",
@@ -105,7 +109,8 @@ export const RTI_SETUP_STEPS: GuideStep[] = [
       "On your laptop, install a container runtime (Docker Desktop or Podman) and a VNC viewer.",
       "Load the image with `docker load -i rti-tools.tar`.",
       "Start it with `docker run -d --name rtitools-gui -p 127.0.0.1:5901:5901 -v ~/rti-out:/home/developer/rti-out axone-umf-rtitools:router-certs`. It starts a VNC desktop with the tools inside, and shares the `rti-out` folder in your home folder with it, which is where you will save the two export files. On Windows, replace `~/rti-out` with the full path of a folder you made, for example `C:\\Users\\you\\rti-out`. On an Apple Silicon Mac, Docker prints a warning that the image's platform (linux/amd64) does not match the host. The tools run under emulation, so you can ignore it.",
-      "Connect your VNC viewer to `localhost:5901`. RTI Admin Console has an icon on that desktop. RTI Monitor does not, and you start it later from your laptop.",
+      `Add the RTI Monitor icon next to the Admin Console one: ${ADD_MONITOR_ICON}`,
+      "Connect your VNC viewer to `localhost:5901`. RTI Admin Console and RTI Monitor are both icons on that desktop.",
     ],
   },
   {
@@ -151,7 +156,7 @@ export const RTI_GUIDE_STEPS: GuideStep[] = [
       { item: 3, file: "monitor-save.png", alt: "The File menu in RTI Monitor with Save highlighted" },
     ],
     items: [
-      "RTI Monitor has no icon on the tools' desktop. On your laptop, run `docker exec -d -e DISPLAY=:1 rtitools-gui /opt/rti_connext_dds/bin/geRunRTICommand.sh rtimonitor`. Its window opens on the VNC desktop after a few seconds. Start it this way rather than from RTI Launcher, which may not apply the system's connection settings.",
+      `Double-click RTI Monitor on the tools' desktop. If there is no RTI Monitor icon, your tools were started without it. Add it by running this on your laptop, then look at the desktop again: ${ADD_MONITOR_ICON}`,
       `At “Join DDS Domain”, enter 12 and click OK. Then use Domain ▸ Join Domain for 13, and again for 7. If joining a domain finds nothing, its peer isn't set. Load the RTI config${CONFIG_HINT}.`,
       "Wait about a minute, until Domains: 3 shows in the bar at the bottom.",
       "Choose File ▸ Save and save it as `/home/developer/rti-out/monitor-session.ser`. It appears in the same `rti-out` folder on your laptop.",
