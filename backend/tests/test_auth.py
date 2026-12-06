@@ -1,3 +1,4 @@
+import json
 """Focused coverage for the local-demo login and route protection contract."""
 import secrets
 
@@ -11,7 +12,7 @@ from app import auth
 from app.config import settings
 from app.db import get_db
 from app.main import app
-from app.models import AuditLogEntry, SessionActivity
+from app.models import AuditLogEntry, Device, SessionActivity
 
 
 @pytest.fixture()
@@ -452,3 +453,89 @@ def test_missing_login_file_leaves_login_unconfigured(tmp_path, monkeypatch):
     s = Settings(_env_file=None)
     load_login_secret_files(s)
     assert s.demo_auth_password is None
+
+
+# Discovery devices belong to ONE login session: kept while that login is active so Connect works, wiped
+# when that session ends (logout or idle lock), and never visible to, editable by or erased by another
+# login. They are not retained across logins. (The KnownDevice log-source registry is a separate store.)
+
+def _session_of(token: str) -> str:
+    return json.loads(auth._b64decode(token.split(".")[1]))["jti"]
+
+
+def _seed_device(db, session_id, ip="192.0.2.5", name="Server / MiniEdge"):
+    device = Device(name=name, kind="kubernetes_node", ip_address=ip, session_id=session_id)
+    db.add(device)
+    db.commit()
+    return device
+
+
+def _device_ips(db):
+    db.expire_all()
+    return sorted((d.session_id, d.ip_address) for d in db.query(Device))
+
+
+def test_devices_survive_within_an_active_session(client, demo_credentials, db):
+    token = login(client, demo_credentials)
+    _seed_device(db, _session_of(token))
+    assert client.get("/api/devices", headers=bearer(token)).status_code == 200   # a normal request
+    assert len(_device_ips(db)) == 1   # not wiped mid-session
+
+
+def test_idle_lock_wipes_the_discovery_devices(client, demo_credentials, clock, db):
+    token = login(client, demo_credentials)
+    _seed_device(db, _session_of(token))
+    clock[0] += settings.session_idle_timeout_seconds + 1
+    assert client.get("/api/logs/events", headers=bearer(token)).status_code == 423   # the request that locks
+    assert _device_ips(db) == []
+
+
+def test_logout_wipes_the_discovery_devices(client, demo_credentials, db):
+    token = login(client, demo_credentials)
+    _seed_device(db, _session_of(token))
+    assert client.post("/api/auth/logout", headers=bearer(token)).status_code == 204
+    assert _device_ips(db) == []
+
+
+def test_login_removes_devices_of_sessions_that_are_no_longer_live(client, demo_credentials, db):
+    _seed_device(db, "a-session-that-never-existed")   # left behind by a crash or a lapsed login
+    _seed_device(db, None, ip="192.0.2.6")             # made before devices were scoped
+    login(client, demo_credentials)                    # start_session sweeps dead sessions' devices
+    assert _device_ips(db) == []
+
+
+def test_another_sessions_login_logout_and_lock_never_touch_my_devices(client, demo_credentials, clock, db):
+    a = login(client, demo_credentials)
+    _seed_device(db, _session_of(a), ip="192.0.2.5")
+    mine = _device_ips(db)
+
+    b = login(client, demo_credentials)                          # B logs in
+    assert _device_ips(db) == mine
+    _seed_device(db, _session_of(b), ip="192.0.2.9")
+    assert client.post("/api/auth/logout", headers=bearer(b)).status_code == 204   # B logs out
+    assert _device_ips(db) == mine
+
+    c = login(client, demo_credentials)                          # C goes idle and locks, A stays active
+    clock[0] += settings.session_idle_timeout_seconds - 10
+    assert client.get("/api/devices", headers=bearer(a)).status_code == 200   # A is active: counts as activity
+    clock[0] += 20                                              # now C (idle since login) is past the timeout
+    assert client.get("/api/logs/events", headers=bearer(c)).status_code == 423
+    assert _device_ips(db) == mine
+
+
+def test_sessions_only_see_and_edit_their_own_devices(client, demo_credentials, db):
+    a, b = login(client, demo_credentials), login(client, demo_credentials)
+    mine = _seed_device(db, _session_of(a), ip="192.0.2.5", name="Hub A")
+    theirs = _seed_device(db, _session_of(b), ip="192.0.2.9", name="Hub B")
+    mine_id, theirs_id = mine.id, theirs.id
+
+    assert [d["ip_address"] for d in client.get("/api/devices", headers=bearer(a)).json()] == ["192.0.2.5"]
+    assert [d["ip_address"] for d in client.get("/api/devices", headers=bearer(b)).json()] == ["192.0.2.9"]
+
+    # A cannot read-modify B's device: it looks like it does not exist.
+    stolen = client.patch(f"/api/devices/{theirs_id}", json={"name": "renamed by A"}, headers=bearer(a))
+    assert stolen.status_code == 404
+    ok = client.patch(f"/api/devices/{mine_id}", json={"name": "Ward hub"}, headers=bearer(a))
+    assert ok.status_code == 200 and ok.json()["name"] == "Ward hub"
+    db.expire_all()
+    assert db.get(Device, theirs_id).name == "Hub B" and db.get(Device, theirs_id).overridden == 0

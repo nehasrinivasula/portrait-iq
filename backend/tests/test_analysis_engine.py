@@ -150,3 +150,19 @@ def test_init_db_adds_the_evidence_columns_to_an_older_signals_table(tmp_path, m
     assert inspect(old).has_table("signal_evidence")
     with old.connect() as c:
         assert c.execute(text("SELECT title FROM signals WHERE id = 's1'")).scalar_one() == "old"
+
+
+def test_init_db_adds_the_session_column_to_an_older_devices_table(tmp_path, monkeypatch):
+    # A database from before discovery devices were scoped to a login session.
+    old = create_engine(f"sqlite:///{tmp_path / 'old-devices.db'}")
+    with old.begin() as c:
+        c.execute(text("""CREATE TABLE devices (id VARCHAR NOT NULL PRIMARY KEY, name VARCHAR NOT NULL,
+            kind VARCHAR NOT NULL, ip_address VARCHAR NOT NULL, reachable INTEGER, overridden INTEGER,
+            created_at DATETIME)"""))
+        c.execute(text("INSERT INTO devices (id, name, kind, ip_address) VALUES ('d1', 'Hub', 'hub', '192.0.2.10')"))
+    monkeypatch.setattr(dbmodule, "engine", old)
+    dbmodule.init_db()   # must not stop with "database file is out of date"
+    assert "session_id" in {c["name"] for c in inspect(old).get_columns("devices")}
+    with old.connect() as c:
+        row = c.execute(text("SELECT name, session_id FROM devices WHERE id = 'd1'")).one()
+    assert tuple(row) == ("Hub", None)   # kept; it has no owner, so no session sees it and the next login sweeps it
