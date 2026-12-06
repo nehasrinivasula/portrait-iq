@@ -139,7 +139,7 @@ export const RTI_GUIDE_STEPS: GuideStep[] = [
       "Open RTI Admin Console (in the tools' desktop).",
       `Check that Domain 7, Domain 12 and Domain 13 are listed in the DDS Logical View on the left. If one is missing, the discovery peers aren't set. Load the RTI config${CONFIG_HINT} and reconnect. Without the peers, the tools cannot see the system.`,
       "Wait about a minute, until topics such as umfreg appear under Domain 12.",
-      "Choose File ▸ Export Discovery Data. Leave every obfuscation option unchecked.",
+      "Choose File ▸ Export Discovery Data. Where it asks about obfuscation, select No.",
       "On the Choose File page, enter where to save it, for example `discovery-data.xml` on your Desktop, then click Finish.",
     ],
   },

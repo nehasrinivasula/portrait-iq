@@ -98,7 +98,7 @@ describe("RTI export guide (SCRUM-123)", () => {
     const { RTI_GUIDE_STEPS } = await import("./RtiExportGuide");
     const text = RTI_GUIDE_STEPS.flatMap((s) => s.items).join("\n");
     expect(text).toMatch(/File ▸ Export Discovery Data/);
-    expect(text).toMatch(/obfuscation option unchecked/);
+    expect(text).toMatch(/asks about obfuscation, select No/);
     expect(text).toMatch(/File ▸ Save/);
     for (const d of [7, 12, 13]) expect(text).toContain(String(d));
     expect(text).toMatch(/\.xml/);
