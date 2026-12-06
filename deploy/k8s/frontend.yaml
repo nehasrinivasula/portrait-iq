@@ -42,6 +42,17 @@ spec:
             httpGet: {path: /, port: 80}
             initialDelaySeconds: 10
             periodSeconds: 30
+          volumeMounts:
+            # The downloads we provide (RTI tools image). Read-only; populated on
+            # the node by `make rti-tools-image`. nginx serves it at /downloads/.
+            - name: downloads
+              mountPath: /srv/downloads
+              readOnly: true
+      volumes:
+        - name: downloads
+          hostPath:
+            path: __RTI_TOOLS_PATH__
+            type: DirectoryOrCreate   # exists even before an image is exported there
 ---
 apiVersion: v1
 kind: Service
