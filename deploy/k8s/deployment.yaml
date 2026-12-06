@@ -159,8 +159,14 @@ spec:
               drop: ["ALL"]
           readinessProbe:
             httpGet: {path: /health, port: 8000}
-            initialDelaySeconds: 5
-            periodSeconds: 10
+            # Poll fast so a redeploy (strategy Recreate: no backend until this
+            # passes) is back in rotation within a couple of seconds of start.
+            # Tolerate a few slow checks so a busy worker doesn't flap out of
+            # the Service and turn into 502s.
+            initialDelaySeconds: 2
+            periodSeconds: 2
+            timeoutSeconds: 3
+            failureThreshold: 6
           livenessProbe:
             httpGet: {path: /health, port: 8000}
             initialDelaySeconds: 20
