@@ -163,8 +163,8 @@ spec:
             # within ~2s rather than ~10s. This only shortens the readiness-
             # polling part of a redeploy gap: under strategy Recreate there is
             # still no backend (502s through nginx) until the new pod has
-            # pulled its image, started, and first passed this probe -- it is
-            # not a promise of ~2s total recovery. Tolerate a few slow checks
+            # started from its already-imported local image and first passed
+            # this probe -- it is not a promise of ~2s total recovery. Tolerate a few slow checks
             # so a busy worker doesn't flap out of the Service into 502s.
             initialDelaySeconds: 2
             periodSeconds: 2
