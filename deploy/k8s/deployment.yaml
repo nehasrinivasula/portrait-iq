@@ -115,6 +115,14 @@ spec:
             # `make viewer-images`) that the backend reverse-proxies to the app.
             - name: TSDB_VIEWER_ENABLED
               value: "__TSDB_VIEWER__"
+            - name: NETSHOOT_IMAGE
+              value: "__NETSHOOT_IMAGE__"
+            - name: TSHARK_IMAGE
+              value: "__TSHARK_IMAGE__"
+            - name: TSDB_VIEWER_PROMETHEUS_IMAGE
+              value: "__TSDB_VIEWER_PROM_IMAGE__"
+            - name: TSDB_VIEWER_GRAFANA_IMAGE
+              value: "__TSDB_VIEWER_GRAFANA_IMAGE__"
             # Firewall settings (SCRUM-126): read over SSH with a dedicated key
             # (secret file FIREWALL_SSH_KEY) and the node's pinned host key. The tool
             # reports what is missing instead of failing mid-run; see deploy/README.md.

@@ -58,6 +58,22 @@ SECRETS_DIR   ?=#   folder OUTSIDE the repo, one file per secret (backend/SECRET
 API_CHECK_HOUR ?=#  optional, YYYY-MM-DDTHH; default is the last full hour on the node
 
 IMAGE_NAME    ?= portrait-iq
+UBUNTU_IMAGE  ?= ubuntu:22.04
+APT_MIRROR    ?=
+PIP_INDEX_URL ?=
+# Offline builds use an approved internal registry and package mirrors. Supply
+# a distinct tag when the base image or mirror contents change.
+OFFLINE_REGISTRY ?=
+OFFLINE_IMAGE_TAG ?=
+OFFLINE_FRONTEND_TAG ?=
+OFFLINE_NETSHOOT_IMAGE ?=
+OFFLINE_TSHARK_IMAGE ?=
+OFFLINE_NODE_IMAGE ?=
+OFFLINE_NGINX_IMAGE ?=
+OFFLINE_NPM_REGISTRY ?=
+OFFLINE_PROM_IMAGE ?=
+OFFLINE_GRAFANA_IMAGE ?=
+OFFLINE_ALLOWED_HOSTS ?=# comma-separated approved internal DNS names for apt/pip/registry
 # A content hash of exactly what the backend image is built from (the Dockerfile
 # and the files it COPYs: requirements.txt and app/). A changed image gets a new
 # tag so `kubectl apply` rolls the pod on its own; an unchanged image keeps its
@@ -81,8 +97,9 @@ require = $(if $(strip $($(1))),,$(error $(1) is not set. Add it to deploy/lab.m
 
 .DEFAULT_GOAL := help
 .PHONY: rti-tools-image
-.PHONY: help setup test dev dev-nocluster image image-save image-load secrets deploy pod-check \
-        status logs api-check undeploy clean-images clean render bundle ship tool-images viewer-images frontend-image
+.PHONY: help setup test dev dev-nocluster image image-save save-backend-image image-load secrets deploy pod-check \
+        status logs api-check undeploy clean-images clean render bundle ship tool-images viewer-images frontend-image \
+        offline-image offline-image-save offline-tool-images offline-frontend-image offline-viewer-images offline-audit
 
 help:  ## List targets
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -110,12 +127,21 @@ dev-nocluster:  ## Run the backend with fake tool pods and a demo login, no clus
 
 image:  ## Build the image for the MiniEdge's CPU type
 	$(call require,PLATFORM)
-	docker buildx build --platform $(PLATFORM) -t $(IMAGE_NAME):$(TAG) --load backend
+	docker buildx build --platform $(PLATFORM) --build-arg "UBUNTU_IMAGE=$(UBUNTU_IMAGE)" \
+		--build-arg "APT_MIRROR=$(APT_MIRROR)" --build-arg "PIP_INDEX_URL=$(PIP_INDEX_URL)" \
+		-t $(IMAGE_NAME):$(TAG) --load backend
 	@mkdir -p $(BUILD_DIR) && echo $(IMAGE_NAME):$(TAG) > $(BUILD_DIR)/image.ref
 	@echo "Built $(IMAGE_NAME):$(TAG) for $(PLATFORM)"
 
 image-save: image  ## Save the image to dist/images/ for copying to the lab
-	@mkdir -p $(BUILD_DIR)/images && rm -f $(BUILD_DIR)/images/$(IMAGE_NAME)-*.tar.gz
+	@$(MAKE) --no-print-directory save-backend-image TAG="$(TAG)"
+
+save-backend-image:
+	@mkdir -p $(BUILD_DIR)/images
+	@for archive in $(BUILD_DIR)/images/$(IMAGE_NAME)-*.tar.gz; do \
+		[ -e "$$archive" ] || continue; \
+		case "$${archive##*/}" in $(FRONTEND_IMAGE_NAME)-*) ;; *) rm -f "$$archive" ;; esac; \
+	done
 	docker save --platform $(PLATFORM) -o $(BUILD_DIR)/images/$(IMAGE_NAME)-$(TAG).tar $(IMAGE_NAME):$(TAG)
 	gzip -f $(BUILD_DIR)/images/$(IMAGE_NAME)-$(TAG).tar
 	@ls -lh $(BUILD_DIR)/images/
@@ -124,7 +150,9 @@ image-save: image  ## Save the image to dist/images/ for copying to the lab
 # image so image-load copies it too. render fills __FRONTEND_IMAGE__ from the ref.
 frontend-image:  ## Build + save the web (nginx SPA) image into dist/images/
 	$(call require,PLATFORM)
-	docker buildx build --platform $(PLATFORM) -t $(FRONTEND_IMAGE_NAME):$(FRONTEND_TAG) --load frontend
+	docker buildx build --platform $(PLATFORM) --build-arg "NODE_IMAGE=$(NODE_IMAGE)" \
+		--build-arg "NGINX_IMAGE=$(NGINX_IMAGE)" --build-arg "NPM_REGISTRY=$(NPM_REGISTRY)" \
+		-t $(FRONTEND_IMAGE_NAME):$(FRONTEND_TAG) --load frontend
 	@mkdir -p $(BUILD_DIR)/images && rm -f $(BUILD_DIR)/images/$(FRONTEND_IMAGE_NAME)-*.tar.gz
 	docker save --platform $(PLATFORM) -o $(BUILD_DIR)/images/$(FRONTEND_IMAGE_NAME)-$(FRONTEND_TAG).tar $(FRONTEND_IMAGE_NAME):$(FRONTEND_TAG)
 	gzip -f $(BUILD_DIR)/images/$(FRONTEND_IMAGE_NAME)-$(FRONTEND_TAG).tar
@@ -143,6 +171,9 @@ TSHARK_IMAGE   ?= portrait-iq-tshark:0.1
 # TSDB viewer images (SCRUM-131): version-matched to the lab so the blocks replay.
 TSDB_VIEWER_PROM_IMAGE    ?= prom/prometheus:v3.5.0
 TSDB_VIEWER_GRAFANA_IMAGE ?= grafana/grafana:12.3.0
+NODE_IMAGE ?= node:22-alpine
+NGINX_IMAGE ?= nginx:1.27.3-alpine
+NPM_REGISTRY ?=
 
 tool-images:  ## Pull/build the Netshoot and tshark tool images into dist/images/
 	$(call require,PLATFORM)
@@ -151,10 +182,73 @@ tool-images:  ## Pull/build the Netshoot and tshark tool images into dist/images
 	docker pull --platform $(PLATFORM) $(NETSHOOT_IMAGE)
 	docker save --platform $(PLATFORM) -o $(BUILD_DIR)/images/tool-netshoot.tar $(NETSHOOT_IMAGE)
 	gzip -f $(BUILD_DIR)/images/tool-netshoot.tar
-	docker buildx build --platform $(PLATFORM) -t $(TSHARK_IMAGE) --load deploy/images/tshark
+	docker buildx build --platform $(PLATFORM) --build-arg "UBUNTU_IMAGE=$(UBUNTU_IMAGE)" \
+		--build-arg "APT_MIRROR=$(APT_MIRROR)" -t $(TSHARK_IMAGE) --load deploy/images/tshark
 	docker save --platform $(PLATFORM) -o $(BUILD_DIR)/images/tool-tshark.tar $(TSHARK_IMAGE)
 	gzip -f $(BUILD_DIR)/images/tool-tshark.tar
 	@ls -lh $(BUILD_DIR)/images/
+
+# Fail before Docker starts if any required offline source is unspecified or
+# points outside the approved registry. Internal apt/pip URLs have no secrets.
+offline-image:  ## Build the backend using only approved internal image/package sources
+	$(call require,PLATFORM)
+	$(call require,OFFLINE_REGISTRY)
+	$(call require,OFFLINE_IMAGE_TAG)
+	$(call require,UBUNTU_IMAGE)
+	$(call require,APT_MIRROR)
+	$(call require,PIP_INDEX_URL)
+	@$(PYTHON) deploy/scripts/offline-audit.py sources --registry "$(OFFLINE_REGISTRY)" \
+		--base-image "$(UBUNTU_IMAGE)" --apt-url "$(APT_MIRROR)" --pip-url "$(PIP_INDEX_URL)" \
+		--allow-hosts "$(OFFLINE_ALLOWED_HOSTS)"
+	@$(MAKE) --no-print-directory image TAG="$(OFFLINE_IMAGE_TAG)"
+
+offline-image-save: offline-image  ## Validate, build and save the backend image for offline use
+	@$(MAKE) --no-print-directory save-backend-image TAG="$(OFFLINE_IMAGE_TAG)"
+
+offline-tool-images:  ## Prepare Netshoot/tshark from approved internal sources
+	$(call require,PLATFORM)
+	$(call require,OFFLINE_REGISTRY)
+	$(call require,UBUNTU_IMAGE)
+	$(call require,APT_MIRROR)
+	$(call require,OFFLINE_NETSHOOT_IMAGE)
+	$(call require,OFFLINE_TSHARK_IMAGE)
+	@$(PYTHON) deploy/scripts/offline-audit.py sources --registry "$(OFFLINE_REGISTRY)" \
+		--base-image "$(UBUNTU_IMAGE)" --apt-url "$(APT_MIRROR)" --netshoot-image "$(OFFLINE_NETSHOOT_IMAGE)" \
+		--allow-hosts "$(OFFLINE_ALLOWED_HOSTS)"
+	@$(MAKE) --no-print-directory tool-images NETSHOOT_IMAGE="$(OFFLINE_NETSHOOT_IMAGE)" TSHARK_IMAGE="$(OFFLINE_TSHARK_IMAGE)"
+
+offline-audit:  ## Build the frontend and check its assets for public URLs
+	cd frontend && npm ci $(if $(strip $(OFFLINE_NPM_REGISTRY)),--registry "$(OFFLINE_NPM_REGISTRY)" --replace-registry-host=always,)
+	cd frontend && npm run build
+	$(PYTHON) deploy/scripts/offline-audit.py assets frontend/dist
+
+offline-frontend-image:  ## Build + save the SPA image from an internal npm registry and images
+	$(call require,PLATFORM)
+	$(call require,OFFLINE_REGISTRY)
+	$(call require,OFFLINE_FRONTEND_TAG)
+	$(call require,OFFLINE_NODE_IMAGE)
+	$(call require,OFFLINE_NGINX_IMAGE)
+	$(call require,OFFLINE_NPM_REGISTRY)
+	@$(PYTHON) deploy/scripts/offline-audit.py image-sources --registry "$(OFFLINE_REGISTRY)" \
+		--image "$(OFFLINE_NODE_IMAGE)" --image "$(OFFLINE_NGINX_IMAGE)" \
+		--npm-url "$(OFFLINE_NPM_REGISTRY)" --allow-hosts "$(OFFLINE_ALLOWED_HOSTS)"
+	@$(MAKE) --no-print-directory offline-audit
+	@$(MAKE) --no-print-directory frontend-image NODE_IMAGE="$(OFFLINE_NODE_IMAGE)" \
+		NGINX_IMAGE="$(OFFLINE_NGINX_IMAGE)" NPM_REGISTRY="$(OFFLINE_NPM_REGISTRY)" \
+		FRONTEND_TAG="$(OFFLINE_FRONTEND_TAG)"
+
+offline-viewer-images:  ## Save Prometheus, Grafana and Netshoot from approved internal images
+	$(call require,PLATFORM)
+	$(call require,OFFLINE_REGISTRY)
+	$(call require,OFFLINE_PROM_IMAGE)
+	$(call require,OFFLINE_GRAFANA_IMAGE)
+	$(call require,OFFLINE_NETSHOOT_IMAGE)
+	@$(PYTHON) deploy/scripts/offline-audit.py image-sources --registry "$(OFFLINE_REGISTRY)" \
+		--image "$(OFFLINE_PROM_IMAGE)" --image "$(OFFLINE_GRAFANA_IMAGE)" \
+		--image "$(OFFLINE_NETSHOOT_IMAGE)" --allow-hosts "$(OFFLINE_ALLOWED_HOSTS)"
+	@$(MAKE) --no-print-directory viewer-images \
+		TSDB_VIEWER_PROM_IMAGE="$(OFFLINE_PROM_IMAGE)" \
+		TSDB_VIEWER_GRAFANA_IMAGE="$(OFFLINE_GRAFANA_IMAGE)" NETSHOOT_IMAGE="$(OFFLINE_NETSHOOT_IMAGE)"
 
 # TSDB viewer images (SCRUM-131): Prometheus + Grafana, version-matched to the
 # lab. Standalone (no tshark-branch guard) and includes netshoot (the viewer's
@@ -225,6 +319,9 @@ render:
 		    -e "s|__NODE_PORT__|$(NODE_PORT)|" -e "s|__NAMESPACE__|$(NAMESPACE)|" \
 		    -e "s|__TSHARK_LIVE_CAPTURE__|$(TSHARK_LIVE_CAPTURE)|" \
 		    -e "s|__TSDB_VIEWER__|$(TSDB_VIEWER)|" \
+		    -e "s|__NETSHOOT_IMAGE__|$(NETSHOOT_IMAGE)|" -e "s|__TSHARK_IMAGE__|$(TSHARK_IMAGE)|" \
+		    -e "s|__TSDB_VIEWER_PROM_IMAGE__|$(TSDB_VIEWER_PROM_IMAGE)|" \
+		    -e "s|__TSDB_VIEWER_GRAFANA_IMAGE__|$(TSDB_VIEWER_GRAFANA_IMAGE)|" \
 		    -e "s|__GRAFANA_BASE_URL__|$(GRAFANA_BASE_URL)|" \
 		    -e "s|__PROMETHEUS_TSDB_HOSTPATH__|$(PROMETHEUS_TSDB_HOSTPATH)|" \
 		    -e "s|__CORE_DUMPS__|$(CORE_DUMPS)|" \

@@ -99,7 +99,8 @@ load_images() {
 }
 
 # A Palette webhook on the bench rewrites pod image names to its registry
-# (docker.io/library/portrait-iq:TAG -> PREFIX/library/portrait-iq:TAG). Pods
+# (docker.io/library/portrait-iq:TAG -> PREFIX/library/portrait-iq:TAG).
+# Internal-registry archives use the same path after their registry host. Pods
 # never pull, so give each imported image that second name too. The names
 # come from the archive's index.json: ctr's import output is a progress
 # display full of terminal control codes, so it can't be parsed.
@@ -107,10 +108,10 @@ alias_images() {
     [ -n "${IMAGE_ALIAS_PREFIX:-}" ] || return 0
     command -v tar >/dev/null || die "tar is needed to read image names from $(basename "$1")"
     refs=$(gunzip -c "$1" | tar -xOf - index.json 2>/dev/null \
-        | grep -oE '"io\.containerd\.image\.name": *"docker\.io/[^"]+"' | sed 's/.*"\(docker\.io\/[^"]*\)"$/\1/')
-    [ -n "$refs" ] || die "no image name in $(basename "$1"); tag it by hand with: $TAG_CMD <name> $IMAGE_ALIAS_PREFIX/<name without docker.io/>"
+        | grep -oE '"io\.containerd\.image\.name": *"[^"]+"' | sed 's/.*"\([^"]*\)"$/\1/')
+    [ -n "$refs" ] || die "no image name in $(basename "$1"); tag it by hand with: $TAG_CMD <name> $IMAGE_ALIAS_PREFIX/<name without registry/>"
     printf '%s\n' "$refs" | sort -u | while read -r ref; do
-        alias="$IMAGE_ALIAS_PREFIX/${ref#docker.io/}"
+        alias="$IMAGE_ALIAS_PREFIX/${ref#*/}"
         sh -c "$TAG_CMD \"$ref\" \"$alias\"" >/dev/null || die "could not tag $ref as $alias"
         echo "== also named $alias"
     done
