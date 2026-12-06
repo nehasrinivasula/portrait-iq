@@ -14,11 +14,12 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1
 
 # tshark/editcap read and trim captures for the tshark plugin (SCRUM-39).
+# openssh-client runs the firewall tool's read-only `firewall-cmd` over SSH (SCRUM-126).
 # No setuid dumpcap: the backend never captures itself.
 RUN echo "wireshark-common wireshark-common/install-setuid boolean false" | debconf-set-selections \
     && apt-get update \
     && apt-get install -y --no-install-recommends python3 python3-venv ca-certificates \
-       tshark \
+       tshark openssh-client \
     && rm -rf /var/lib/apt/lists/*
 
 RUN python3 -m venv /opt/venv

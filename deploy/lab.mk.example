@@ -46,6 +46,11 @@ NODE_PORT            = 30080
 # named GRAFANA_API_TOKEN (backend/SECRETS.md).
 # GRAFANA_BASE_URL     = http://axone-compute-monitoring-grafana.compute.svc:80
 
+# Firewall settings (SCRUM-126): the node's SSH host key, so the tool can verify it is
+# talking to the node. Get it on the node: `cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub`
+# The private key is a secret: put it in SECRETS_DIR as FIREWALL_SSH_KEY (backend/SECRETS.md).
+# FIREWALL_SSH_HOST_KEY = ssh-ed25519 AAAA...
+
 # Full Prometheus TSDB export (SCRUM-105): the node path to the Prometheus
 # data directory (the local-path PVC dir that holds prometheus-db/). Empty
 # leaves the tool off. Find it on the node with:
