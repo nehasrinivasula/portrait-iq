@@ -252,9 +252,10 @@ curl 'http://localhost:8000/api/audit?actor=your-demo-user&limit=100' \
 ```
 
 Optional filters are `session_id`, `actor`, `action`, `since`, `until`,
-`limit`, and `offset`. Times are ISO 8601 UTC; `since` is inclusive and
-`until` is exclusive. Results are ordered oldest-first so a reviewer can read
-the session as a timeline. Reading the audit timeline is itself recorded as an
+`limit`, `offset` and `order`. Times are ISO 8601 UTC; `since` is inclusive and
+`until` is exclusive. Results are ordered oldest-first (`order=asc`, the default) so a
+reviewer can read the session as a timeline; `order=desc` lists the newest first, which
+is how the Audit page opens on the latest entries in one request. Reading the audit timeline is itself recorded as an
 `audit_view` action, but its filter values are not saved.
 
 This is a local-demo authorization model with one authenticated role. A real
@@ -265,7 +266,15 @@ The audit timeline records server-side API actions. Browser-only logout, and
 the observation of a stateless token expiry, do not create server-side events;
 the existing idle-lock behavior is owned by the separate session-lock work.
 Before production, those lifecycle events need a server-managed session and a
-retention/rate-limiting policy for high-frequency views.
+retention/rate-limiting policy for high-frequency views. Failed sign-ins are the
+one write anyone who can reach the server can trigger, so only the first 100 per hour
+are audited (`FAILED_LOGIN_AUDIT_PER_HOUR` in `main.py`); every attempt is still refused.
+
+**Error codes.** A request the server cannot accept because of its own rules (a bad
+date range, an IP that is not allowed, a value over its limit) is a 400 or a 422
+depending on which check found it. Both mean "fix the request and send it again": the
+frontend treats any 4xx the same way and shows the server's message, so the two are
+deliberately left as they are rather than renumbered.
 
 ## Log sources (SCRUM-43)
 
@@ -518,14 +527,15 @@ devices. "Every entry is there" is checked, not assumed:
 - The first page of `/events` has `total`: it equals `events_stored` in the
   report when no filters are used.
 
-**Rejected rows: open decision.** Ingest accepts a file if up to 1% of its rows
-cannot be converted, and those rows are not stored. Today a rejected row is a
+**Rejected rows (decided).** Ingest accepts a file if up to 1% of its rows
+cannot be converted, and those rows are not stored. A rejected row is a
 `problem`, so `complete` is `false` and the issue names the file and the count.
-That matches the story's "none left out", but it means one bad row marks a
-collection incomplete for good. Whether rejected rows should instead be
-reported with counts without flipping `complete` is a product-owner decision
-that has not been made. Until it is, the stricter behaviour stays; changing it
-is one line in `storage/completeness.py`.
+This is on purpose: the requirement is that nothing is silently left out of the
+view, and a field engineer who exports logs for a customer must be told when some
+rows are missing. The cost is that one bad row keeps that collection marked
+incomplete; the counts (`rows_rejected`, `rows_read`) say how small the gap is. If a
+mentor later asks for rejected rows to be reported without flipping `complete`, it is
+one line in `storage/completeness.py`.
 
 **Removing events on purpose.** Never delete rows from `normalized_events`
 directly: the receipts would say events were lost. Call

@@ -229,6 +229,7 @@ def test_discover_route_returns_evidence_and_audits(db, runner):
     assert "RTI domain 12 (source pod)" in hub.evidence
     details = [e.detail for e in db.query(models.AuditLogEntry).filter_by(action="discover")]
     assert details[0] == "duration_s=20 sweep_subnet=False" and "found=4" in details[1]
+    assert {e.session_id for e in db.query(models.AuditLogEntry).filter_by(action="discover")} == {"s1"}
 
 
 def test_discover_route_errors(db, runner):

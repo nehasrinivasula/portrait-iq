@@ -147,10 +147,21 @@ deploy() {
         k delete svc portrait-iq --ignore-not-found
     fi
     k apply -f "$HERE/k8s/"
-    # Read-only access for Kubernetes diagnostics in Portrait's namespace. Applied
-    # with that namespace: kubectl refuses objects for another namespace under -n.
-    if [ -n "${PORTRAIT_NAMESPACE:-}" ] && ls "$HERE"/k8s-portrait/*.yaml >/dev/null 2>&1; then
-        kubectl -n "$PORTRAIT_NAMESPACE" apply -f "$HERE/k8s-portrait/"
+    # Read-only access outside our namespace, for Kubernetes diagnostics. Only with
+    # K8S_DIAGNOSTICS=true (the mentors approved it); a deploy with it off takes the
+    # access away again, so the cluster is left as it was found.
+    if [ "${K8S_DIAGNOSTICS:-false}" = true ]; then
+        ls "$HERE"/k8s-diagnostics/*.yaml >/dev/null 2>&1 && kubectl apply -f "$HERE/k8s-diagnostics/"
+        # Applied with Portrait's namespace: kubectl refuses objects for another namespace under -n.
+        if [ -n "${PORTRAIT_NAMESPACE:-}" ] && ls "$HERE"/k8s-portrait/*.yaml >/dev/null 2>&1; then
+            kubectl -n "$PORTRAIT_NAMESPACE" apply -f "$HERE/k8s-portrait/"
+        fi
+    else
+        echo "== Kubernetes diagnostics is off: removing its access outside $NAMESPACE, if any"
+        kubectl delete clusterrolebinding,clusterrole -l "$LABEL" --ignore-not-found
+        if [ -n "${PORTRAIT_NAMESPACE:-}" ]; then
+            kubectl -n "$PORTRAIT_NAMESPACE" delete rolebinding,role -l "$LABEL" --ignore-not-found
+        fi
     fi
     if ! k rollout status deployment/portrait-iq --timeout=180s; then
         echo "Pod did not become ready. Volume and events:" >&2

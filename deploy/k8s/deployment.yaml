@@ -136,8 +136,12 @@ spec:
             # snapshot from a NON-root pod -- no privileged pod.
             - name: PROMETHEUS_TSDB_PROMETHEUS_URL
               value: "__PROMETHEUS_TSDB_URL__"
-            # Kubernetes diagnostics reads these namespaces, read-only: ours and
-            # Portrait's (deploy/k8s/tool-rbac.yaml, deploy/k8s-portrait/).
+            # Kubernetes diagnostics: off unless K8S_DIAGNOSTICS = true in deploy/lab.mk
+            # (it needs read access outside our namespace: the mentors must approve it).
+            # It reads these namespaces, read-only: ours and Portrait's
+            # (deploy/k8s/tool-rbac.yaml, deploy/k8s-portrait/, deploy/k8s-diagnostics/).
+            - name: K8S_DIAGNOSTICS_ENABLED
+              value: "__K8S_DIAGNOSTICS__"
             - name: K8S_DIAGNOSTICS_NAMESPACES
               value: "__DIAGNOSTICS_NAMESPACES__"
             # UMF RTI (SCRUM-39): off unless RTI = true in deploy/lab.mk, once

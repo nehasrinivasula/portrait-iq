@@ -69,7 +69,7 @@ The device list is **session-scoped**: each login session has its own list. `GET
 A read-only snapshot of the cluster for troubleshooting. Select `kubernetes` in
 `tools`; it takes no options. It starts no pod and changes nothing: it only lists
 nodes, and pods and events in the namespaces in `K8S_DIAGNOSTICS_NAMESPACES`
-(default: ours and Portrait's `pm`). RBAC: `deploy/k8s/tool-rbac.yaml` and
+(default: ours and Portrait's `pm`). Off unless `K8S_DIAGNOSTICS_ENABLED` is set (`K8S_DIAGNOSTICS = true` in `deploy/lab.mk`); it needs read access outside our namespace, which the mentors approve. RBAC: `deploy/k8s/tool-rbac.yaml` and
 `deploy/k8s-portrait/`.
 
 | Collected | Never collected |

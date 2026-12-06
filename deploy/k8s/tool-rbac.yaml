@@ -2,12 +2,11 @@
 # and delete its own tool pods (Netshoot, tshark live capture), in its own
 # namespace and nowhere else. Tool pods themselves get no token.
 #
-# Kubernetes diagnostics (app/collectors/k8s_diagnostics.py) also needs to
-# READ, never change: pods and events in its own namespace (below), the same
-# in Portrait's namespace (deploy/k8s-portrait/, applied there), and node
-# status, which is cluster-wide in Kubernetes, hence the one read-only
-# ClusterRole limited to get/list on nodes. It still cannot change anything
-# outside its own namespace, and it never reads Secrets or ConfigMaps.
+# Kubernetes diagnostics (app/collectors/k8s_diagnostics.py) reads pods and
+# events in its own namespace (below). Its access OUTSIDE this namespace (Portrait's
+# namespace and the cluster's nodes) is not here: it lives in deploy/k8s-diagnostics/
+# and deploy/k8s-portrait/ and is applied only when K8S_DIAGNOSTICS = true in
+# deploy/lab.mk, after the mentors approve it.
 #
 # Applied by `make deploy` with the rest of deploy/k8s/, which fills in
 # __NAMESPACE__.
@@ -69,34 +68,6 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: portrait-iq-diagnostics-reader
-subjects:
-  - kind: ServiceAccount
-    name: portrait-iq
-    namespace: __NAMESPACE__
----
-# Node status for Kubernetes diagnostics. Nodes are cluster-scoped, so this
-# is a ClusterRole, limited to reading nodes and nothing else.
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: portrait-iq-node-reader
-  labels:
-    app.kubernetes.io/name: portrait-iq
-rules:
-  - apiGroups: [""]
-    resources: ["nodes"]
-    verbs: ["get", "list"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: portrait-iq-node-reader
-  labels:
-    app.kubernetes.io/name: portrait-iq
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: portrait-iq-node-reader
 subjects:
   - kind: ServiceAccount
     name: portrait-iq

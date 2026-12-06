@@ -1,4 +1,5 @@
 import time
+from datetime import datetime, timedelta
 
 from fastapi import Depends, FastAPI, Query, Request, Response, status
 from fastapi.encoders import jsonable_encoder
@@ -9,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.audit import log_action
 from app.audit_routes import router as audit_router
 from app.config import settings
+from app.models import AuditLogEntry
 from app.analysis.status import recover_interrupted_analysis
 from app.db import SessionLocal, get_db, init_db
 from app.auth import AuthError, User, authenticate_demo_user, create_access_token, end_session, get_current_user, get_unlocked_user, start_session
@@ -62,6 +64,21 @@ async def _validation_error_handler(_: Request, exc: RequestValidationError) -> 
     Keep where and why each field failed, never what was sent. SCRUM-72."""
     errors = [{k: v for k, v in e.items() if k not in ("input", "ctx")} for e in exc.errors()]
     return JSONResponse({"detail": jsonable_encoder(errors)}, status_code=422)
+
+
+# Failed sign-ins from anyone who can reach the server are audited, but only this many per hour, so a
+# password-guessing loop cannot fill the audit table (and the SQLite file) without limit.
+FAILED_LOGIN_AUDIT_PER_HOUR = 100
+
+
+def _audit_failed_login(db: Session) -> None:
+    since = datetime.utcnow() - timedelta(hours=1)
+    recent = (db.query(AuditLogEntry.id)
+              .filter(AuditLogEntry.actor == "anonymous", AuditLogEntry.action == "login",
+                      AuditLogEntry.timestamp >= since)
+              .limit(FAILED_LOGIN_AUDIT_PER_HOUR).count())
+    if recent < FAILED_LOGIN_AUDIT_PER_HOUR:
+        _audit_failed_login(db)
 
 
 @app.post("/api/auth/login", response_model=TokenResponse)

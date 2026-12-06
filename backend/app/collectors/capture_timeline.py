@@ -37,7 +37,9 @@ GAP_S = 5.0                 # DDS silence at least this long is a gap
 DDS_DOMAINS = {7: "logging", 12: "source pod", 13: "view pod"}
 
 FIELDS = ["frame.number", "frame.time_epoch", "ip.src", "ip.dst",
-          "tcp.srcport", "tcp.dstport", "udp.srcport", "udp.dstport", "tcp.flags.reset"]
+          "tcp.srcport", "tcp.dstport", "udp.srcport", "udp.dstport", "tcp.flags.reset",
+          "ipv6.src", "ipv6.dst"]     # the last two fill the address columns for IPv6 packets
+BASE_FIELDS = 9                     # rows with only the first nine columns (no IPv6 columns) still parse
 RETRANSMISSION_FILTER = "tcp.analysis.retransmission"
 
 
@@ -79,9 +81,11 @@ def parse_fields(text: str) -> list[Packet]:
     packets = []
     for line in text.splitlines():
         cols = line.split("\t")
-        if len(cols) < len(FIELDS):
+        if len(cols) < BASE_FIELDS:
             continue
-        number, epoch, src, dst, tsp, tdp, usp, udp_, rst = cols[:len(FIELDS)]
+        number, epoch, src, dst, tsp, tdp, usp, udp_, rst = cols[:BASE_FIELDS]
+        if len(cols) >= BASE_FIELDS + 2:
+            src, dst = src or cols[9], dst or cols[10]      # an IPv6 packet has no ip.src / ip.dst
         try:
             n, t = int(number), float(epoch)
         except ValueError:
@@ -119,7 +123,9 @@ def iso(t: float) -> str:
 
 
 def _endpoint(ip: str, port: Optional[int]) -> str:
-    return f"{ip}:{port}" if port is not None else ip
+    if port is None:
+        return ip
+    return f"[{ip}]:{port}" if ":" in ip else f"{ip}:{port}"      # IPv6 addresses hold colons
 
 
 def _conversation(p: Packet) -> str:
@@ -157,7 +163,7 @@ def build(packets: list[Packet], retransmitted: set[int]) -> dict:
     if not packets:
         return {"version": VERSION, "clock": "capture host", "packets": 0, "first_packet": None,
                 "last_packet": None, "bucket_s": 1, "buckets": [], "events": [], "events_total": 0,
-                "truncated": False, "gap_s": GAP_S}
+                "truncated": False, "packets_truncated": False, "gap_s": GAP_S}
     packets = sorted(packets, key=lambda p: p.time)
     first, last = packets[0].time, packets[-1].time
     events = [_event("first_packet", first, "First packet in the capture"),
@@ -215,7 +221,9 @@ def build(packets: list[Packet], retransmitted: set[int]) -> dict:
 
     return {"version": VERSION, "clock": "capture host", "packets": len(packets), "first_packet": iso(first),
             "last_packet": iso(last), "bucket_s": bucket_s, "buckets": buckets, "events": events,
-            "events_total": total, "truncated": total > len(events), "gap_s": GAP_S}
+            "events_total": total, "truncated": total > len(events),
+            # Only the first MAX_PACKETS rows are read: the picture then covers part of a larger capture.
+            "packets_truncated": len(packets) >= MAX_PACKETS, "gap_s": GAP_S}
 
 
 def write(capture: Path, dest: Path, run_tool: Callable[[str, list[str], int], str], timeout_s: int) -> dict:

@@ -114,6 +114,23 @@ def test_audit_timeline_paginates_and_rejects_invalid_time_range(env):
     assert invalid.json()["detail"] == "until must be after since"
 
 
+def test_audit_timeline_can_list_newest_first(env):
+    client, db = env
+    first = _add(db, action="discover", seconds=0)
+    second = _add(db, action="connect", seconds=1)
+    third = _add(db, action="job_start", seconds=2)
+
+    newest = client.get("/api/audit", params={"order": "desc", "limit": 2}).json()
+    assert [i["id"] for i in newest["items"]] == [third.id, second.id]
+    assert newest["total"] == 3 and newest["offset"] == 0
+    older = client.get("/api/audit", params={"order": "desc", "limit": 2, "offset": 2}).json()
+    assert [i["id"] for i in older["items"]] == [first.id]
+    # Oldest first stays the default.
+    default = client.get("/api/audit").json()
+    assert [i["id"] for i in default["items"]] == [first.id, second.id, third.id]
+    assert client.get("/api/audit", params={"order": "sideways"}).status_code == 422
+
+
 def test_audit_timeline_normalizes_offset_times_and_filters_actor_and_action(env):
     client, db = env
     _add(db, actor="alex", action="login", seconds=0)
@@ -270,3 +287,16 @@ def test_background_job_status_and_steps_keep_the_starting_session(db):
     ]
     assert entries[-1].action == "job_status" and entries[-1].detail.endswith("status=done")
     assert all(entry.actor == "engineer" for entry in entries)
+
+
+def test_failed_login_audit_rows_are_capped_per_hour(env, monkeypatch):
+    from app import main
+    client, db = env
+    monkeypatch.setattr(settings, "demo_auth_username", "audit-demo")
+    monkeypatch.setattr(settings, "demo_auth_password", SecretStr("demo-password"))
+    monkeypatch.setattr(settings, "auth_token_secret", SecretStr("demo-signing-secret"))
+    monkeypatch.setattr(main, "FAILED_LOGIN_AUDIT_PER_HOUR", 3)
+    for _ in range(6):
+        assert client.post("/api/auth/login", json={"username": "x", "password": "y"}).status_code == 401
+    rows = db.scalars(select(AuditLogEntry).where(AuditLogEntry.action == "login")).all()
+    assert len(rows) == 3                                     # every attempt is refused, only 3 are written

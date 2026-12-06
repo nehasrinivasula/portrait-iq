@@ -209,6 +209,7 @@ export default function TimelinePage() {
                 <li><span className="sw warn" />Retransmits, DDS gap or WARN</li>
                 <li><span className="sw info" />Other log</li>
               </ul>
+              {data.capture.packets_truncated && <p className="muted">This capture is very large: only its first {data.capture.packets.toLocaleString()} packets are shown.</p>}
               {data.capture.truncated && <p className="muted">The capture had {data.capture.events_total} events; the first {data.capture.events.length} are shown.</p>}
               {data.logs.total > data.logs.shown && <p className="muted">Showing the first {data.logs.shown} of {data.logs.total} log events in this window. Filter by level to see fewer.</p>}
               {data.logs.items.length === 0 && data.logs.first && <p className="muted">No logs from this run fall in the capture's time window{data.skew?.overlap ? "" : ": the clocks may be out of step (see above)"}.</p>}

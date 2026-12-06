@@ -167,12 +167,14 @@ def list_plugins(user: User = Depends(get_unlocked_user)):
     notes = {}
     if not settings.rti_enabled:
         notes["rti"] = "Turned off on this server."
+    if not settings.k8s_diagnostics_enabled:
+        notes["kubernetes"] = "Turned off on this server."
     if not settings.tshark_live_capture_enabled:
         notes["tshark"] = "Live capture is turned off on this server. Importing a capture file still works."
     return PluginListOut(
         plugins=[
             PluginOut(name=p.name, display_name=p.display_name or p.name, description=p.description,
-                      note=notes.get(p.name), enabled=not (p.name == "rti" and not settings.rti_enabled))
+                      note=notes.get(p.name), enabled=not (p.name == "rti" and not settings.rti_enabled) and not (p.name == "kubernetes" and not settings.k8s_diagnostics_enabled))
             for p in reg.all()
         ],
         load_errors=reg.load_errors,
@@ -189,7 +191,8 @@ def list_devices(db: Session = Depends(get_db), user: User = Depends(get_active_
 def discover(req: DiscoverRequest, db: Session = Depends(get_db), user: User = Depends(get_active_user)):
     """Find the hub, viewers and other devices on the system's network (D-3).
     Takes about duration_s plus pod start-up; one search at a time."""
-    log_action(db, user.id, "discover", detail=f"duration_s={req.duration_s} sweep_subnet={req.sweep_subnet}")
+    log_action(db, user.id, "discover", detail=f"duration_s={req.duration_s} sweep_subnet={req.sweep_subnet}",
+               session_id=user.session_id)
     try:
         result = discovery.run_discovery(req.duration_s, sweep=req.sweep_subnet)
     except discovery.DiscoveryBusy as e:
@@ -199,7 +202,8 @@ def discover(req: DiscoverRequest, db: Session = Depends(get_db), user: User = D
     rows = discovery.save(db, result, user.session_id)
     log_action(db, user.id, "discover", detail=(
         f"system={result.node_ip} found={len(rows)} "
-        f"kinds={sorted({row.kind for row, _ in rows})} traffic={result.captured}"))
+        f"kinds={sorted({row.kind for row, _ in rows})} traffic={result.captured}"),
+        session_id=user.session_id)
     return DiscoveryOut(
         system_ip=result.node_ip, traffic_checked=result.captured, notes=result.notes,
         devices=[DiscoveredDeviceOut(**DeviceOut.model_validate(row).model_dump(), evidence=f.evidence)
@@ -223,7 +227,8 @@ def update_device(device_id: str, req: DeviceUpdate, db: Session = Depends(get_d
         setattr(device, key, value.strip() if isinstance(value, str) else value)
     device.overridden = 1
     db.commit()
-    log_action(db, user.id, "device_update", detail=f"device={device_id} ip={device.ip_address} fields={sorted(changes)}")
+    log_action(db, user.id, "device_update", detail=f"device={device_id} ip={device.ip_address} fields={sorted(changes)}",
+               session_id=user.session_id)
     return device
 
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ACTION_OPTIONS, actionLabel, actionStage, describeEntry, emptyAuditFilter, getAudit, latestOffset, PAGE_SIZE, withRange, type AuditFilter, type AuditPage as Page } from "./auditApi";
+import { ACTION_OPTIONS, actionLabel, actionStage, describeEntry, emptyAuditFilter, getAudit, getLatestAudit, PAGE_SIZE, withRange, type AuditFilter, type AuditPage as Page } from "./auditApi";
 import "./audit.css";
 
 const time = new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "medium" });
@@ -21,13 +21,8 @@ export default function AuditPage() {
     if (shownFilter.current !== f) setPage(null);   // never leave another filter's rows under an error
     setState("loading");
     try {
-      let from = at;
-      if (from === null) {                       // learn the total first, then open the last page
-        const head = await getAudit(f, 1, 0);
-        if (id !== latest.current) return;       // a newer request replaced this one
-        from = latestOffset(head.total, PAGE_SIZE);
-      }
-      const next = await getAudit(f, PAGE_SIZE, from);
+      // One request either way: the newest entries (server order=desc), or the page at an offset.
+      const next = at === null ? await getLatestAudit(f, PAGE_SIZE) : await getAudit(f, PAGE_SIZE, at);
       if (id !== latest.current) return;
       shownFilter.current = f;
       setPage(next);

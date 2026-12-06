@@ -116,6 +116,7 @@ def test_authenticated_plugins_route_is_allowed(client: TestClient, demo_credent
 
 def test_plugins_route_notes_tools_switched_off(client: TestClient, demo_credentials, monkeypatch):
     monkeypatch.setattr(settings, "rti_enabled", False)
+    monkeypatch.setattr(settings, "k8s_diagnostics_enabled", False)
     monkeypatch.setattr(settings, "tshark_live_capture_enabled", True)
     token = login(client, demo_credentials)
     plugins = client.get("/api/plugins", headers={"Authorization": f"Bearer {token}"}).json()["plugins"]
@@ -123,6 +124,7 @@ def test_plugins_route_notes_tools_switched_off(client: TestClient, demo_credent
     enabled = {p["name"]: p["enabled"] for p in plugins}
 
     assert notes["rti"] == "Turned off on this server."
+    assert notes["kubernetes"] == "Turned off on this server." and enabled["kubernetes"] is False
     assert notes["tshark"] is None
     assert notes["netshoot"] is None
     assert enabled["rti"] is False

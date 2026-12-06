@@ -237,3 +237,22 @@ def test_a_run_shows_the_diagnostics_in_results_and_the_export_zip(engine, tmp_p
         assert any(n.endswith("tools/kubernetes/kubernetes.json") for n in names)
         assert any(n.endswith("tools/kubernetes/describe.txt") for n in names)
         assert any(n.endswith("tools/kubernetes/events.txt") for n in names)
+
+
+def test_it_is_off_unless_the_server_turns_it_on(monkeypatch):
+    """Reading nodes and Portrait's namespace needs access the mentors approve, so it is opt-in."""
+    from app.collectors.base import PluginConfigError
+    monkeypatch.setattr(settings, "k8s_diagnostics_enabled", False)
+    with pytest.raises(PluginConfigError, match="turned off"):
+        KubernetesCollector(LIMITS).configure({})
+    monkeypatch.setattr(settings, "k8s_diagnostics_enabled", True)
+    KubernetesCollector(LIMITS).configure({})
+
+
+def test_pod_label_values_are_masked_like_messages(run):
+    api = cluster()
+    api.pods["pm"][0].metadata.labels = {"app": "viewer", "owner": "patientName=John Smith"}
+    result, out = run(api)
+    files = read_all(out)
+    assert "John Smith" not in files["kubernetes.json"] + files["describe.txt"]
+    assert "app=viewer" in files["describe.txt"]
