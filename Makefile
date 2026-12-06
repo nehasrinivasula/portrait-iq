@@ -95,9 +95,9 @@ require = $(if $(strip $($(1))),,$(error $(1) is not set. Add it to deploy/lab.m
 
 .DEFAULT_GOAL := help
 .PHONY: rti-tools-image
-.PHONY: help setup test dev dev-nocluster image image-save image-load secrets deploy pod-check \
+.PHONY: help setup test dev dev-nocluster image image-save save-backend-image image-load secrets deploy pod-check \
         status logs api-check undeploy clean-images clean render bundle ship tool-images viewer-images frontend-image \
-        offline-image offline-tool-images offline-frontend-image offline-viewer-images offline-audit
+        offline-image offline-image-save offline-tool-images offline-frontend-image offline-viewer-images offline-audit
 
 help:  ## List targets
 	@grep -hE '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -132,7 +132,14 @@ image:  ## Build the image for the MiniEdge's CPU type
 	@echo "Built $(IMAGE_NAME):$(TAG) for $(PLATFORM)"
 
 image-save: image  ## Save the image to dist/images/ for copying to the lab
-	@mkdir -p $(BUILD_DIR)/images && rm -f $(BUILD_DIR)/images/$(IMAGE_NAME)-*.tar.gz
+	@$(MAKE) --no-print-directory save-backend-image TAG="$(TAG)"
+
+save-backend-image:
+	@mkdir -p $(BUILD_DIR)/images
+	@for archive in $(BUILD_DIR)/images/$(IMAGE_NAME)-*.tar.gz; do \
+		[ -e "$$archive" ] || continue; \
+		case "$${archive##*/}" in $(FRONTEND_IMAGE_NAME)-*) ;; *) rm -f "$$archive" ;; esac; \
+	done
 	docker save --platform $(PLATFORM) -o $(BUILD_DIR)/images/$(IMAGE_NAME)-$(TAG).tar $(IMAGE_NAME):$(TAG)
 	gzip -f $(BUILD_DIR)/images/$(IMAGE_NAME)-$(TAG).tar
 	@ls -lh $(BUILD_DIR)/images/
@@ -193,6 +200,9 @@ offline-image:  ## Build the backend using only approved internal image/package 
 		--base-image "$(UBUNTU_IMAGE)" --apt-url "$(APT_MIRROR)" --pip-url "$(PIP_INDEX_URL)" \
 		--allow-hosts "$(OFFLINE_ALLOWED_HOSTS)"
 	@$(MAKE) --no-print-directory image TAG="$(OFFLINE_IMAGE_TAG)"
+
+offline-image-save: offline-image  ## Validate, build and save the backend image for offline use
+	@$(MAKE) --no-print-directory save-backend-image TAG="$(OFFLINE_IMAGE_TAG)"
 
 offline-tool-images:  ## Prepare Netshoot/tshark from approved internal sources
 	$(call require,PLATFORM)

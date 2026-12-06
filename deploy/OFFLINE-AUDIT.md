@@ -52,16 +52,17 @@ but can reach these internal services. Then run:
 
 ```sh
 make offline-tool-images
-make offline-image
+make offline-image-save
 make offline-frontend-image
 # If the TSDB viewer is in scope and enabled:
 make offline-viewer-images
-make image-save TAG=scrum112-offline-1
 make image-load
 make deploy
 ```
 
-`offline-image` requires the internal registry, apt mirror and pip index;
+`offline-image-save` validates the internal registry, apt mirror and pip index,
+then builds and saves the backend image without rebuilding it through the
+general `image-save` target;
 `offline-tool-images` requires internal Ubuntu and Netshoot images. The
 Tshark image uses the internal Ubuntu and apt sources. `image-load` imports
 archives into the MiniEdge runtime; the backend Deployment uses

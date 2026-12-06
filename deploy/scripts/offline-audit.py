@@ -85,10 +85,12 @@ def asset_violations(dist: Path) -> list[str]:
             continue
         for ref in refs:
             if REMOTE.match(ref):
-                if "${" in ref:
-                    continue  # runtime-composed URL: the HAR must establish its destination
+                parsed_ref = ref if not ref.startswith("//") else "https:" + ref
+                authority = parsed_ref.split("://", 1)[1].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+                if "${" in authority:
+                    continue  # dynamic host: the HAR must establish its destination
                 try:
-                    host = urlparse(ref if not ref.startswith("//") else "https:" + ref).hostname or "(missing host)"
+                    host = urlparse(parsed_ref).hostname or "(missing host)"
                 except ValueError:
                     host = "(invalid host)"
                 if host != "(invalid host)" and is_internal(host, set()):

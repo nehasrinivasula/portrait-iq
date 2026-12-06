@@ -59,6 +59,15 @@ def test_bundled_assets_scan_other_literal_network_calls(tmp_path):
     }
 
 
+def test_template_path_still_reports_fixed_external_host(tmp_path):
+    (tmp_path / "index.html").write_text("<main></main>")
+    (tmp_path / "app.js").write_text(
+        'fetch(`https://cdn.example.test/${version}.js`);'
+        'fetch(`https://${internalHost}/api`);'
+    )
+    assert audit.asset_violations(tmp_path) == ["app.js: cdn.example.test"]
+
+
 def test_runtime_audit_allows_only_internal_hosts(tmp_path):
     import json
 
