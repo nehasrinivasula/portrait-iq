@@ -118,5 +118,7 @@ Finding nothing is a success ("No core dump files found.").
 
 Privacy: binary dumps cannot be scanned or masked, so a masked export leaves them
 out and says so; an unmasked one includes them and `privacy/report.json` lists
-them as not scanned. Text crash reports (`.crash`) are scanned and masked like
-other tool files. `system/manifest.json` lists the files under `core_dumps`.
+them as not scanned. A file counts as binary if it is not UTF-8 or contains a NUL
+byte, so a small or mostly-zero dump is not mistaken for text. A crash report with
+an embedded `CoreDump:` field (Ubuntu apport) is treated the same way. Other text
+crash reports (`.crash`) are scanned and masked like other tool files. `system/manifest.json` lists the files under `core_dumps`.

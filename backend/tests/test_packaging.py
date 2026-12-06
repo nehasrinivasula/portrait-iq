@@ -252,6 +252,67 @@ def test_masked_export_leaves_binary_core_dumps_out_and_masks_crash_reports(env)
     assert manifest["core_dumps"]["files"] == [f"tools/core_dumps/{CRASH}"]
 
 
+def _add_core_dump_file(rel: str, data: bytes):
+    """One more file in the seeded core_dumps result."""
+    out = job_output_dir("job-1") / "core_dumps"
+    (out / rel).parent.mkdir(parents=True, exist_ok=True)
+    (out / rel).write_bytes(data)
+    results_path = job_output_dir("job-1") / "results.json"
+    results = json.loads(results_path.read_text())
+    next(r for r in results if r["tool"] == "core_dumps")["artifact_paths"].append(str(out / rel))
+    results_path.write_text(json.dumps(results))
+
+
+ZEROS = "node-a/pods/pm/view-pod-7f9/view/core.view.456"
+EMBEDDED = "node-a/host/var-crash/_usr_bin_viewer.0.crash"
+EMBEDDED_TEXT = (f"ProblemType: Crash\nCmdline: viewer --patient {SSN}\n"
+                 "CoreDump: base64\n H4sICAAAAAAC/0NvcmVEdW1wAA==\n AAAAAAAAAAAAAAAAAAAAAAAA\n")
+
+
+def test_masked_export_leaves_out_a_dump_that_decodes_as_utf8_but_has_nul_bytes(env):
+    client, _ = env
+    _seed_core_dumps()
+    _add_core_dump_file(ZEROS, b"\x7fELF" + b"\x00" * 4096)        # valid UTF-8, still a binary dump
+    status = export(client)
+    z = open_zip(client)
+    assert f"tools/core_dumps/{ZEROS}" not in z.namelist()
+    assert f"tools/core_dumps/{CRASH}" in z.namelist()              # a plain crash report is still masked and kept
+    tools = next(s for s in status["steps"] if s["id"] == "tools")
+    assert any(ZEROS in i["item"] and "only text files can be masked" in i["reason"] for i in tools["issues"])
+
+
+def test_masked_export_leaves_out_a_crash_report_with_an_embedded_core_dump(env):
+    client, _ = env
+    _seed_core_dumps()
+    _add_core_dump_file(EMBEDDED, EMBEDDED_TEXT.encode())
+    export(client)
+    z = open_zip(client)
+    assert f"tools/core_dumps/{EMBEDDED}" not in z.namelist()
+    assert f"tools/core_dumps/{CRASH}" in z.namelist()
+
+
+def test_unmasked_export_includes_an_embedded_core_dump_as_not_scanned(env):
+    client, _ = env
+    _seed_core_dumps()
+    _add_core_dump_file(EMBEDDED, EMBEDDED_TEXT.encode())
+    status = export(client, mask=False)
+    z = open_zip(client)
+    assert z.read(f"tools/core_dumps/{EMBEDDED}").decode() == EMBEDDED_TEXT
+    entry = next(f for f in json.loads(z.read("privacy/report.json"))["tools"]["files"] if f["file"] == EMBEDDED)
+    assert entry["included"] and not entry["scanned"]
+    assert any(EMBEDDED in w and "embedded core dump" in w for w in status["warnings"])
+
+
+def test_read_text_treats_nul_bytes_and_embedded_cores_as_unscannable(tmp_path):
+    f = tmp_path / "x.txt"
+    f.write_bytes(b"a\x00b\n")
+    assert service._read_text(f)[0] is None
+    f.write_text("ProblemType: Crash\nCoreDump: base64\n QUJD\n")
+    assert service._read_text(f)[0] is None
+    f.write_text("ProblemType: Crash\nTitle: mentions CoreDump: in the middle\n")
+    assert service._read_text(f)[0] is not None
+
+
 def test_preview_shows_core_dumps_when_the_run_collected_some(env):
     client, _ = env
     sysf = {x["key"]: x for x in client.get("/api/jobs/job-1/package/preview").json()["system"]}

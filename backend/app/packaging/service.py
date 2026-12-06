@@ -93,6 +93,9 @@ STEPS: list[tuple[str, str]] = [
 SECTIONS = ["logs", "privacy", "tools", "system", "findings", "audit"]
 TEXT_LIMIT = 50 * 1024 * 1024      # larger tool files are copied, not scanned line by line
 BINARY_SUFFIXES = {".pcap", ".pcapng", ".gz", ".tgz", ".zst", ".xz", ".bz2", ".7z", ".zip", ".tar", ".bin", ".png", ".jpg"}
+# An Ubuntu (apport) .crash report can carry the whole core, base64 encoded, in a "CoreDump:" field. It is
+# valid text and scans clean, so a report with one is treated like a binary dump.
+_CORE_DUMP_FIELD = re.compile(r"^CoreDump:")
 
 _building: set[str] = set()        # job ids being packaged by this process
 _lock = threading.Lock()
@@ -570,10 +573,18 @@ def _read_text(src: Path) -> tuple[Optional[list[str]], Optional[str]]:
         return None, "binary file: it cannot be scanned or masked"
     if src.stat().st_size > TEXT_LIMIT:
         return None, f"larger than {TEXT_LIMIT // (1024 * 1024)} MB: too large to scan"
+    data = src.read_bytes()
+    # A small or mostly-zero dump can still decode as UTF-8, so a NUL byte marks a file as binary too.
+    if b"\x00" in data:
+        return None, "binary file (contains NUL bytes): it cannot be scanned or masked"
     try:
-        return src.read_text(encoding="utf-8").splitlines(keepends=True), None
+        text = data.decode("utf-8")
     except UnicodeDecodeError:
         return None, "not UTF-8 text: it cannot be scanned or masked"
+    lines = text.splitlines(keepends=True)
+    if any(_CORE_DUMP_FIELD.match(line) for line in lines):
+        return None, "crash report with an embedded core dump: it cannot be scanned or masked"
+    return lines, None
 
 
 def _scan_artifact(src: Path, dest: Path, masked: bool) -> tuple[bool, ArtifactScan]:
