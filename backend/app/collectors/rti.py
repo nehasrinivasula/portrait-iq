@@ -34,6 +34,7 @@ and, for the Admin Console XML export, summarizes its topology. The Monitor
 ".ser" is a Java-serialized session that only RTI Monitor can read, so it is
 kept as-is. Import mode needs no image, no pod and no network.
 """
+import base64
 import hashlib
 import json
 import re
@@ -106,6 +107,47 @@ TIMED_OUT = 124   # coreutils timeout: the expected way rtiddsspy ends
 # would block the domain until the backend restarted (SCRUM-39 follow-up review).
 _active_domains: dict[int, str] = {}
 _active_lock = threading.Lock()
+
+# A QoS override written onto the tool pod to fix the shipped WAN profile's
+# inconsistent DataReader QoS (SCRUM-39). rtiddsspy loads it via NDDS_QOS_PROFILES.
+READER_QOS_OVERRIDE_LIB = "PortraitIqSpy"
+READER_QOS_OVERRIDE_PROFILE = "spy_qos"
+READER_QOS_OVERRIDE_PATH = "/tmp/spy_qos.xml"
+
+
+def reader_qos_override_xml(base_profile: str) -> str:
+    """A QoS profile that inherits base_profile but gives the DataReader a
+    self-consistent history/resource_limits so rtiddsspy can create its readers.
+    The shipped WAN profile leaves max_samples finite while
+    max_samples_per_instance is unlimited, which DDS rejects (create_datareader
+    errors seen on the bench 2026-11-17). Keep-last depth 1 with unlimited
+    resource limits is always consistent, and since -printSample is never passed
+    no sample contents are ever surfaced."""
+    return (
+        '<?xml version="1.0"?>\n'
+        "<dds>\n"
+        f'  <qos_library name="{READER_QOS_OVERRIDE_LIB}">\n'
+        f'    <qos_profile name="{READER_QOS_OVERRIDE_PROFILE}" base_name="{base_profile}">\n'
+        "      <datareader_qos>\n"
+        "        <history><kind>KEEP_LAST_HISTORY_QOS</kind><depth>1</depth></history>\n"
+        "        <resource_limits>\n"
+        "          <max_samples>LENGTH_UNLIMITED</max_samples>\n"
+        "          <max_samples_per_instance>LENGTH_UNLIMITED</max_samples_per_instance>\n"
+        "          <max_instances>LENGTH_UNLIMITED</max_instances>\n"
+        "        </resource_limits>\n"
+        "      </datareader_qos>\n"
+        "    </qos_profile>\n"
+        "  </qos_library>\n"
+        "</dds>\n"
+    )
+
+
+# cleanup() deletes the pod gracefully (not a force delete) and waits for it to
+# disappear before freeing the domain, so the fixed host WAN port is confirmed
+# free before another run can claim it. The kubelet removes the pod object only
+# after the process stops, so "gone" means the port is released.
+RTI_TERM_GRACE_S = 15   # SIGTERM grace for the tool pod; rtiddsspy exits promptly
+RTI_TERM_WAIT_S = 30    # how long cleanup waits for the pod (and its WAN port) to go
 
 
 class RtiCollector(Collector):
@@ -203,6 +245,11 @@ class RtiCollector(Collector):
     def audit_fields(self):
         return dict(self.options)
 
+    def base_qos_profile(self) -> str:
+        """The shipped WAN server profile for this domain, or a configured one."""
+        role, _ = WAN_BY_DOMAIN[self.domain]
+        return settings.rti_qos_profile or f"AxoneNetQoSLibrary::umfwan_server_{role}_qos"
+
     def spy_argv(self, node_ip: str, target_ip: str) -> list[str]:
         """The rtiddsspy command, wired for RTI Real-Time WAN. node_ip is the
         tool pod's node (from wait_running): the WAN public address a
@@ -212,7 +259,6 @@ class RtiCollector(Collector):
         router_host = settings.rti_wan_router_host or target_ip or node_ip
         offset = settings.rti_wan_local_port_offset
         peer = settings.rti_peer or f"udpv4_wan://{router_host}:{nodeport}"
-        profile = settings.rti_qos_profile or f"AxoneNetQoSLibrary::umfwan_server_{role}_qos"
         # DDS_SECURE=secure selects the secured QoS chain (the image env ships
         # 'unsecure'); the DDS_RTWAN_SERVER_* vars fill the $()s the WAN profile
         # reads. `env` adds them to the exec without a shell.
@@ -231,15 +277,40 @@ class RtiCollector(Collector):
         ]
         for r, np in WAN_BY_DOMAIN.values():
             argv.append(f"DDS_RTWAN_SERVER_PORT_{r.upper()}={np + offset}")
+        if settings.rti_fix_reader_qos:
+            # Load the base QoS file plus the override profile (written onto the
+            # pod by _write_reader_qos_override) via NDDS_QOS_PROFILES, and spy
+            # at the override -- it inherits the domain's profile but fixes the
+            # DataReader QoS so create_datareader stops failing. SCRUM-39.
+            files = [f for f in (settings.rti_qos_file, READER_QOS_OVERRIDE_PATH) if f]
+            argv.append(f"NDDS_QOS_PROFILES={';'.join(files)}")
         argv += [
             "timeout", str(self.duration_s), "rtiddsspy",
             "-domainId", str(self.domain), "-peer", peer,
         ]
-        if settings.rti_qos_file:
-            argv += ["-qosFile", settings.rti_qos_file]
-        if profile:
-            argv += ["-qosProfile", profile]
+        if settings.rti_fix_reader_qos:
+            argv += ["-qosProfile", f"{READER_QOS_OVERRIDE_LIB}::{READER_QOS_OVERRIDE_PROFILE}"]
+        else:
+            if settings.rti_qos_file:
+                argv += ["-qosFile", settings.rti_qos_file]
+            if self.base_qos_profile():
+                argv += ["-qosProfile", self.base_qos_profile()]
         return argv
+
+    def _write_reader_qos_override(self) -> None:
+        """Put the QoS override profile on the tool pod before the spy runs, so
+        rtiddsspy can load it via NDDS_QOS_PROFILES (SCRUM-39). base64 avoids any
+        shell-quoting of the XML."""
+        xml = reader_qos_override_xml(self.base_qos_profile())
+        blob = base64.b64encode(xml.encode()).decode()
+        res = self._runner.exec(
+            self._pod, ["sh", "-c", f"echo {blob} | base64 -d > {READER_QOS_OVERRIDE_PATH}"], 30
+        )
+        if res.exit_code != 0:
+            raise PluginError(
+                f"could not write the RTI QoS override into pod {self._pod}",
+                safe_reason="The RTI diagnostic could not be prepared.",
+            )
 
     def run(self, target_ip: str) -> CollectorResult:
         out_dir = self.require_output_dir()
@@ -288,6 +359,8 @@ class RtiCollector(Collector):
             secret_mount=secret_mount,
         )
         node_ip = self._runner.wait_running(self._pod, start_s)
+        if settings.rti_fix_reader_qos:
+            self._write_reader_qos_override()
         # Built now: the WAN public address is the node this pod landed on.
         argv = self.spy_argv(node_ip or "", target_ip)
         res = self._runner.exec(self._pod, argv, self.duration_s + 30)
@@ -408,19 +481,24 @@ class RtiCollector(Collector):
         return info, summary, warnings, raw
 
     def cleanup(self) -> None:
-        # Release the per-domain claim only once the pod is actually gone. A pod
-        # that is still running holds this domain's fixed local WAN port, so a new
-        # run on the domain would collide with it (SCRUM-39 review). If delete()
-        # raises (Kubernetes could not remove the pod) we keep both the pod
-        # reference and the claim: the domain stays blocked. The orchestrator then
-        # discards this instance, so no later cleanup() retries -- but a new run
-        # reconciles the claim against pod existence and reclaims the domain once
-        # that pod has actually gone, so the block cannot outlive the pod. A
-        # delete() that returns — including for an already-absent pod, which the
-        # runner treats as success — means the pod is gone.
+        # Release the per-domain claim only once the pod is CONFIRMED gone. The
+        # pod runs on the host network and holds this domain's fixed local WAN
+        # port, so a run on the domain cannot start while it is up. A force delete
+        # removes the pod object before the process (and its socket) has stopped,
+        # so returning from delete() is not proof the port is free -- a second run
+        # could grab it mid-shutdown (SCRUM-39 review). Instead we delete
+        # gracefully and wait for the pod to disappear: the kubelet removes the
+        # object only after the process terminates, so "gone" means the port is
+        # released. If delete() raises, or the pod is not gone within the wait, we
+        # keep both the pod reference and the claim so the domain stays blocked;
+        # the orchestrator discards this instance, and a later run reconciles the
+        # claim against pod existence and reclaims the domain once the pod has
+        # actually gone, so the block cannot outlive the pod.
         pod = self._pod
         if pod and self._runner:
-            self._runner.delete(pod)   # raises if the pod could not be deleted
+            self._runner.delete(pod, grace_period_seconds=RTI_TERM_GRACE_S)  # raises if it could not be deleted
+            if not self._runner.wait_gone(pod, RTI_TERM_WAIT_S):
+                return               # still terminating: keep the claim; a later run frees it
         self._pod = None
         if self._claimed_domain is not None:
             with _active_lock:
