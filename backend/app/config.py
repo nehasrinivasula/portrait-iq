@@ -83,6 +83,9 @@ class Settings(BaseSettings):
     # Optional private key mounted on the backend for read-only node diagnostics.
     # When unset, SSH uses the backend process's agent/default identities.
     firewall_ssh_identity_file: str | None = None
+    # The node's SSH host key ("ssh-ed25519 AAAA...", from its /etc/ssh/*.pub). With it set,
+    # the connection is checked against this key only, so it works in a pod with no known_hosts.
+    firewall_ssh_host_key: str | None = None
     # Namespaces the Kubernetes diagnostics tool reads (pods, events), comma-separated.
     # Empty: ours (tools_namespace) and Portrait's pm. Read-only RBAC for each is in
     # deploy/k8s/tool-rbac.yaml and deploy/k8s-portrait/.

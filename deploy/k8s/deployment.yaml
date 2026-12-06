@@ -115,6 +115,13 @@ spec:
             # `make viewer-images`) that the backend reverse-proxies to the app.
             - name: TSDB_VIEWER_ENABLED
               value: "__TSDB_VIEWER__"
+            # Firewall settings (SCRUM-126): read over SSH with a dedicated key
+            # (secret file FIREWALL_SSH_KEY) and the node's pinned host key. The tool
+            # reports what is missing instead of failing mid-run; see deploy/README.md.
+            - name: FIREWALL_SSH_IDENTITY_FILE
+              value: /run/secrets/portrait-iq/FIREWALL_SSH_KEY
+            - name: FIREWALL_SSH_HOST_KEY
+              value: "__FIREWALL_SSH_HOST_KEY__"
             # The in-cluster Prometheus, for the snapshot admin API (SCRUM-105).
             # Needs --web.enable-admin-api on that Prometheus. Empty leaves the
             # export off (like the hostpath). The export then reads a consistent
