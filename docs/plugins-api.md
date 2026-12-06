@@ -62,6 +62,8 @@ The page is `/jobs/{id}/timeline`, linked from the tshark result.
 
 `kind` is `hub`, `viewer`, `server` (the system the tool runs on) or `unknown`. A search runs one short-lived pod on the system: it reads the ARP table and, when live capture is on, watches the system's own traffic for `duration_s`. A device using RTI domain 12 (source pod) ports is listed as the hub, domain 13 (view pod) as a viewer. Only addresses and ports leave the pod. One search at a time (409 while one runs).
 
+The device list is **session-scoped**: it is kept only while a login is active, and wiped when the session ends (logout or the idle lock) and when a new session starts. So `overridden` corrections (D-7) are kept across searches within a session, but nothing is retained to the next login. (The log-source registry at `GET /api/sources/devices` is a separate, retained store.)
+
 ## Kubernetes diagnostics (`kubernetes`)
 
 A read-only snapshot of the cluster for troubleshooting. Select `kubernetes` in

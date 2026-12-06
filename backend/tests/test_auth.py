@@ -11,7 +11,7 @@ from app import auth
 from app.config import settings
 from app.db import get_db
 from app.main import app
-from app.models import AuditLogEntry, SessionActivity
+from app.models import AuditLogEntry, Device, SessionActivity
 
 
 @pytest.fixture()
@@ -405,3 +405,44 @@ def test_missing_login_file_leaves_login_unconfigured(tmp_path, monkeypatch):
     s = Settings(_env_file=None)
     load_login_secret_files(s)
     assert s.demo_auth_password is None
+
+
+# Discovery devices are session-scoped: kept while a login is active so Connect works, but wiped when
+# the session ends (logout or idle lock) and when a new session starts. They are never retained across
+# logins. (The KnownDevice log-source registry is a separate store and is not affected.)
+
+def _seed_device(db):
+    db.add(Device(name="Server / MiniEdge", kind="kubernetes_node", ip_address="192.0.2.5"))
+    db.commit()
+
+
+def test_devices_survive_within_an_active_session(client, demo_credentials, db):
+    headers = bearer(login(client, demo_credentials))
+    _seed_device(db)
+    assert client.get("/api/devices", headers=headers).status_code == 200   # a normal request
+    db.expire_all()
+    assert db.query(Device).count() == 1   # not wiped mid-session
+
+
+def test_idle_lock_wipes_the_discovery_devices(client, demo_credentials, clock, db):
+    headers = bearer(login(client, demo_credentials))
+    _seed_device(db)
+    clock[0] += settings.session_idle_timeout_seconds + 1
+    assert client.get("/api/logs/events", headers=headers).status_code == 423   # the request that locks
+    db.expire_all()
+    assert db.query(Device).count() == 0
+
+
+def test_logout_wipes_the_discovery_devices(client, demo_credentials, db):
+    headers = bearer(login(client, demo_credentials))
+    _seed_device(db)
+    assert client.post("/api/auth/logout", headers=headers).status_code == 204
+    db.expire_all()
+    assert db.query(Device).count() == 0
+
+
+def test_login_clears_devices_left_by_a_previous_session(client, demo_credentials, db):
+    _seed_device(db)                       # a crash could leave a prior session's devices behind
+    login(client, demo_credentials)        # start_session wipes them, so nothing carries into the new login
+    db.expire_all()
+    assert db.query(Device).count() == 0

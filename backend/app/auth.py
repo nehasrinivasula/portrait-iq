@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 from app.audit import log_action
 from app.config import settings
 from app.db import get_db
-from app.models import SessionActivity
+from app.models import Device, SessionActivity
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -177,14 +177,24 @@ def get_current_user(
 SESSION_LOCKED_DETAIL = "Session locked. Log in again to unlock."
 
 
+def clear_discovery_devices(db: Session) -> None:
+    """Drop the Connect/discovery device list (the `devices` table). It is session-scoped: kept only for
+    the life of a login so the Connect page works, and wiped when the session ends (logout or idle lock)
+    and when a new session starts, so one login's discovered topology never persists into the next. The
+    log-source registry (KnownDevice) is a separate store and is left alone."""
+    db.query(Device).delete(synchronize_session=False)
+
+
 def start_session(db: Session, user: User) -> None:
     """Record a new login session as active now. Call after the token is
     issued, so ``user.session_id`` is set. Also drops rows whose tokens
-    have certainly expired, so the table does not grow without bound."""
+    have certainly expired, so the table does not grow without bound, and
+    clears any discovery devices a previous session left behind."""
     now = time.time()
     horizon = max(settings.auth_token_ttl_seconds, settings.session_idle_timeout_seconds)
     db.query(SessionActivity).filter(SessionActivity.last_active_at < now - horizon).delete()
     db.merge(SessionActivity(session_id=user.session_id, user_id=user.id, last_active_at=now))
+    clear_discovery_devices(db)
     db.commit()
 
 
@@ -211,6 +221,7 @@ def end_session(db: Session, user: User) -> None:
                                last_active_at=time.time(), locked_at=time.time()))
     elif row.locked_at is None:
         row.locked_at = time.time()
+    clear_discovery_devices(db)   # sign-out ends the session, so its discovery devices go with it
     db.commit()
 
 
@@ -237,6 +248,9 @@ def is_locked(db: Session, user: User) -> bool:
         row.locked_at = now
     else:
         return False
+    # The session has just ended (no record, or gone idle): wipe its discovery devices once, here,
+    # on the same transition that locks it and audits the lock.
+    clear_discovery_devices(db)
     db.commit()
     log_action(db, user.id, "session_lock", detail=reason, session_id=user.session_id)
     return True
