@@ -296,6 +296,13 @@ class JobOut(BaseModel):
         return value
 
 
+class RtiUploadOut(BaseModel):
+    upload_id: str
+    kind: str
+    artifact: str   # "admin_console" or "monitor"
+    size_bytes: int
+
+
 class UploadOut(BaseModel):
     upload_id: str
     kind: str
