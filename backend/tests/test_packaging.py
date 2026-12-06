@@ -32,7 +32,7 @@ HEADER = (
 )
 SSN = "123-45-6789"
 LAYOUT = {"metadata.json", "logs/", "logs/events.jsonl", "logs/summary.json", "privacy/", "privacy/report.json",
-          "tools/", "tools/results.json", "findings/", "findings/findings.json", "audit/", "audit/audit.jsonl"}
+          "tools/", "tools/results.json", "findings/", "findings/findings.json", "audit.json"}
 
 
 @pytest.fixture
@@ -875,3 +875,17 @@ def test_a_masked_export_leaves_a_prometheus_archive_out_and_an_unmasked_one_kee
     copied, scan = service._scan_artifact(src, tmp_path / "out" / "raw" / src.name, masked=False)
     assert copied is True and scan.scanned is False and "binary" in scan.reason
     assert (tmp_path / "out" / "raw" / src.name).read_bytes() == src.read_bytes()
+
+
+def test_audit_json_tells_what_was_done_without_sign_in_or_page_views(env):
+    client, seed = env
+    for action in ("login", "discover", "devices_view", "connect"):
+        seed.add(AuditLogEntry(actor="tester", action=action, detail=f"{action} detail"))
+    seed.commit()
+    export(client)
+    audit = json.loads(open_zip(client).read("audit.json"))
+    assert [a["action"] for a in audit["setup"]] == ["discover", "connect"]
+    assert audit["run"]["id"] == "job-1" and audit["run"]["tools"] == ["netshoot", "tshark"]
+    assert audit["results"] == [{"tool": "netshoot", "outcome": "ok"}, {"tool": "tshark", "outcome": "ok"},
+                                {"tool": "rti", "outcome": "error"}]
+    assert audit["export"]["by"] == "tester" and audit["export"]["masked"] is True

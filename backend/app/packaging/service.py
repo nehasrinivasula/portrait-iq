@@ -8,6 +8,7 @@ Every package has the same layout (A-2, SCRUM-63), whether or not a section
 has anything in it:
 
     metadata.json            the run, the export and the environment (A-3)
+    audit.json               what was done: setup, the run's tools and settings, each tool's outcome, the export
     logs/events.jsonl        every stored event of the run, one JSON object per line
     logs/summary.json        per-file counts and completeness issues
     privacy/report.json      the PHI/PII scan report for the run: its log events, the tool output and the system files
@@ -16,7 +17,6 @@ has anything in it:
     system/manifest.json     the 8 troubleshooting files teams ask for: included, or missing and what is needed
     system/<item>/...        the ones that could be collected
     findings/findings.json   what the analysis engine found
-    audit/audit.jsonl        the audit entries that mention this run
 
 Several runs can go in one zip (a "set"): runs/<folder>/ holds each run's own
 package in the layout above, and a top metadata.json lists the runs (A-3).
@@ -85,12 +85,12 @@ STEPS: list[tuple[str, str]] = [
     ("tools", "Adding the diagnostic results"),
     ("system", "Adding the troubleshooting files"),
     ("findings", "Adding the findings"),
-    ("audit", "Adding the audit trail"),
+    ("audit", "Writing the audit record"),
     ("metadata", "Writing the package details"),
     ("zip", "Building the zip file"),
 ]
 
-SECTIONS = ["logs", "privacy", "tools", "system", "findings", "audit"]
+SECTIONS = ["logs", "privacy", "tools", "system", "findings"]
 TEXT_LIMIT = 50 * 1024 * 1024      # larger tool files are copied, not scanned line by line
 BINARY_SUFFIXES = {".pcap", ".pcapng", ".gz", ".tgz", ".zst", ".xz", ".bz2", ".7z", ".zip", ".tar", ".bin", ".png", ".jpg"}
 # An Ubuntu (apport) .crash report can carry the whole core, base64 encoded, in a "CoreDump:" field. It is
@@ -907,32 +907,35 @@ def _step_findings(ctx: _Ctx, step: Step) -> None:
     step.detail = f"{len(found)} finding{'s' if len(found) != 1 else ''}." if found else none
 
 
+SETUP_ACTIONS = ("connect", "discover", "device_add", "device_update", "acquire_logs", "upload")
+
+
 def _step_audit(ctx: _Ctx, step: Step) -> None:
-    if ctx.scope == ALL:
-        rows, keep = ctx.db.scalars(select(AuditLogEntry).order_by(AuditLogEntry.id)).all(), (lambda a: True)
-    elif ctx.scope == UNASSIGNED:
-        # Imports carry no run id: the import actions and this set's own exports.
-        rows = ctx.db.scalars(select(AuditLogEntry).where(AuditLogEntry.action.in_(
-            ("acquire_logs", "upload", "package_create", "package_ready", "package_failed", "package_download")
-        )).order_by(AuditLogEntry.id)).all()
-        own = re.compile(rf"\bjob={UNASSIGNED}(\s|$)")
-        keep = lambda a: not a.action.startswith("package_") or bool(a.detail and own.search(a.detail))  # noqa: E731
-    else:
-        pattern = re.compile(rf"\bjob={re.escape(ctx.scope)}(\s|$)")
-        rows = ctx.db.scalars(
-            select(AuditLogEntry).where(AuditLogEntry.detail.like(f"%job={ctx.scope}%")).order_by(AuditLogEntry.id)
-        ).all()
-        keep = lambda a: bool(a.detail and pattern.search(a.detail))  # noqa: E731
-    n = 0
-    with (ctx.work / "audit" / "audit.jsonl").open("w") as fh:
-        for a in rows:
-            if keep(a):
-                fh.write(json.dumps({"timestamp": _utc(a.timestamp), "actor": a.actor, "session_id": a.session_id,
-                                     "action": a.action, "detail": a.detail}) + "\n")
-                n += 1
-    what = {"run": "this run", "imported": "the imports", "all": "this machine"}[scope_kind(ctx.scope)]
-    ctx.status.contents.append(ContentEntry("audit/audit.jsonl", f"Audit entries for {what}", files=1, events=n))
-    step.detail = f"{n} audit entr{'ies' if n != 1 else 'y'}."
+    """audit.json: what the FE did, in order. Setup (connecting, discovery, device edits, log pulls),
+    the run (tools, settings, steps), each tool's outcome, and this export. One FE per app instance and
+    nothing kept between sessions, so every setup action on the server belongs to this story."""
+    from app.orchestrator.jobs import tool_outcome
+    job = ctx.job
+    q = select(AuditLogEntry).where(AuditLogEntry.action.in_(SETUP_ACTIONS)).order_by(AuditLogEntry.id)
+    if job is not None and job.finished_at is not None:
+        q = q.where(AuditLogEntry.timestamp <= job.finished_at)
+    setup = [{"at": _utc(a.timestamp), "action": a.action, "detail": a.detail} for a in ctx.db.scalars(q).all()]
+    run = None
+    results = []
+    if job is not None:
+        run = {"id": job.id, "by": job.requested_by, "mode": job.mode, "status": job.status,
+               "tools": json.loads(job.tools or "[]"), "settings": json.loads(job.configuration or "null"),
+               "started_at": _utc(job.created_at), "finished_at": _utc(job.finished_at), "error": job.error,
+               "steps": [{"step": s, "started_at": t[0], "finished_at": t[1]} for s, t in job.step_times.items()]}
+        results = [{"tool": str(r.get("tool", "unknown")), "outcome": tool_outcome(r)} for r in read_results(job.id)]
+    _write_json(ctx.work / "audit.json", {
+        "setup": setup, "run": run, "results": results,
+        "export": {"by": ctx.status.requested_by, "at": ctx.status.started_at, "masked": ctx.status.masked},
+    })
+    ctx.status.contents.append(ContentEntry("audit.json", "What was done: setup, the run's tools and settings, "
+                                            "each tool's outcome, and this export", files=1))
+    step.detail = f"{len(setup)} setup action{'s' if len(setup) != 1 else ''}" + (
+        f", {len(run['tools'])} tool{'s' if len(run['tools']) != 1 else ''}, {len(run['steps'])} steps." if run else ".")
 
 
 def _step_metadata(ctx: _Ctx, step: Step) -> None:

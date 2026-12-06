@@ -13,6 +13,7 @@ from app.analysis.status import recover_interrupted_analysis
 from app.db import SessionLocal, get_db, init_db
 from app.auth import AuthError, User, authenticate_demo_user, create_access_token, end_session, get_current_user, get_unlocked_user, start_session
 from app.cleanup.routes import router as cleanup_router
+from app.cleanup.wipe import start_sweeper, wipe_if_session_over
 from app.orchestrator.jobs import recover_interrupted_jobs
 from app.orchestrator.routes import router as orchestrator_router
 from app.packaging.routes import router as packaging_router
@@ -95,6 +96,9 @@ def logout(response: Response, leftovers: int = Query(0, ge=0, le=100000), db: S
     # "leftovers" is what the sign-out prompt still showed as undecided when the engineer chose to sign out anyway.
     note = f" leftovers_undecided={leftovers}" if leftovers else ""
     log_action(db, user.id, "logout", detail=f"outcome=signed_out{note}", session_id=user.session_id)
+    # Nothing stays on the server after a session. A run still going finishes first; the
+    # periodic check (cleanup/wipe.py) wipes once it has.
+    wipe_if_session_over(db)
 
 
 @app.get("/api/auth/me", response_model=CurrentUserOut)
@@ -112,6 +116,7 @@ def _startup() -> None:
         recover_interrupted_jobs(db)
         recover_interrupted_analysis(db)
         recover_interrupted_tasks(db)  # a restart killed any worker that was running
+    start_sweeper(SessionLocal)        # wipes everything once the session is over (idle, or signed out during a run)
 
 
 @app.get("/health")

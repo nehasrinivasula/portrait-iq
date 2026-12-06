@@ -349,7 +349,14 @@ def _finish(db: Session, job: Job, status: str) -> None:
     job.finished_at = datetime.utcnow()
     _mark_step(job, None)
     db.commit()
+    for r in read_results(job.id):
+        _audit_job(db, job, "tool_result", f"tool={r.get('tool', 'unknown')} outcome={tool_outcome(r)}")
     _audit_job(db, job, "job_status", f"status={status}")
+
+
+def tool_outcome(result: dict) -> str:
+    """ok | warning | error for one entry of results.json."""
+    return "error" if "error" in result else "warning" if result.get("warnings") else "ok"
 
 
 def _audit_job(db: Session, job: Job, action: str, detail: str) -> None:

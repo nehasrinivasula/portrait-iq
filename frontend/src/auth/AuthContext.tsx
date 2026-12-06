@@ -2,10 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { apiFetch, setUnauthorizedHandler, tokenStore, type SignOutReason } from "../api";
 import { endServerSession } from "../features/cleanup/cleanupApi";
 
-// Real policy is 5 idle minutes (backend SESSION_IDLE_TIMEOUT_SECONDS). The demo
-// uses 75s so the 60s warning appears after 15s of inactivity.
-const DEMO_IDLE_TIMEOUT = true;
-const IDLE_MS = DEMO_IDLE_TIMEOUT ? 75_000 : 5 * 60_000;
+// 5 idle minutes, matching backend SESSION_IDLE_TIMEOUT_SECONDS.
+const IDLE_MS = 5 * 60_000;
 const WARN_MS = 60_000;
 
 export const IDLE_LABEL = IDLE_MS % 60_000 === 0 ? `${IDLE_MS / 60_000} minutes` : `${IDLE_MS / 1000} seconds`;
@@ -81,10 +79,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       lastActivity.current = Date.now();
     };
     events.forEach((e) => window.addEventListener(e, touch));
+    let checking = false;
     const tick = window.setInterval(() => {
       const left = IDLE_MS - (Date.now() - lastActivity.current);
-      if (left <= 0) logout("idle");
-      else setIdleSecondsLeft(left <= WARN_MS ? Math.ceil(left / 1000) : null);
+      if (left > 0) return setIdleSecondsLeft(left <= WARN_MS ? Math.ceil(left / 1000) : null);
+      if (checking) return;
+      // The server decides: while a run is going it keeps the session open (200); otherwise
+      // it answers 423, which signs out through the unauthorized handler.
+      checking = true;
+      apiFetch("/api/auth/me")
+        .then(() => { lastActivity.current = Date.now(); setIdleSecondsLeft(null); })
+        .catch(() => logout("idle"))
+        .finally(() => { checking = false; });
     }, 500);
     return () => {
       window.clearInterval(tick);

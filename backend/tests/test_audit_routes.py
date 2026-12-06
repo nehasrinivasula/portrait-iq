@@ -72,9 +72,10 @@ def test_audit_timeline_is_protected(env):
 
 def test_audit_timeline_filters_one_session_and_is_chronological(env):
     client, db = env
-    first = _add(db, action="login", detail="outcome=success", seconds=0)
+    first = _add(db, action="connect", detail="mode=live", seconds=0)
     _add(db, session_id="other-session", action="job_start", seconds=1)
-    third = _add(db, action="logs_search", detail="filters=['severity'] matched=3", seconds=2)
+    _add(db, action="logs_search", detail="filters=['severity'] matched=3", seconds=2)   # not tracked: hidden
+    third = _add(db, action="discover", detail="duration_s=10", seconds=3)
 
     response = client.get("/api/audit", params={"session_id": "session-a"})
 
@@ -82,7 +83,7 @@ def test_audit_timeline_filters_one_session_and_is_chronological(env):
     body = response.json()
     assert body["total"] == 2
     assert [item["id"] for item in body["items"]] == [first.id, third.id]
-    assert [item["action"] for item in body["items"]] == ["login", "logs_search"]
+    assert [item["action"] for item in body["items"]] == ["connect", "discover"]
     assert body["items"][0]["session_id"] == "session-a"
     assert body["items"][0]["timestamp"].endswith("Z")
 
@@ -94,7 +95,7 @@ def test_audit_timeline_filters_one_session_and_is_chronological(env):
 
 def test_audit_timeline_paginates_and_rejects_invalid_time_range(env):
     client, db = env
-    _add(db, action="login", seconds=0)
+    _add(db, action="discover", seconds=0)
     second = _add(db, action="connect", seconds=1)
     _add(db, action="job_start", seconds=2)
 
@@ -211,7 +212,8 @@ def test_log_action_records_the_request_session(db):
     assert entry.session_id == "session-123"
 
 
-def test_login_starts_an_auditable_session(env, monkeypatch):
+def test_sign_in_and_session_checks_are_not_shown(env, monkeypatch):
+    # One FE per app instance: signing in says nothing an export does not, so the page leaves it out.
     client, _ = env
     monkeypatch.setattr(settings, "demo_auth_username", "audit-demo")
     monkeypatch.setattr(settings, "demo_auth_password", SecretStr("demo-password"))
@@ -226,12 +228,7 @@ def test_login_starts_an_auditable_session(env, monkeypatch):
 
     response = client.get("/api/audit", headers={"Authorization": f"Bearer {login.json()['access_token']}"})
     assert response.status_code == 200
-    entries = response.json()["items"]
-    assert [entry["action"] for entry in entries] == ["login", "session_check"]
-    assert all(entry["actor"] == "audit-demo" for entry in entries)
-    assert entries[0]["description"] == "outcome=success"
-    assert entries[0]["session_id"] == entries[1]["session_id"]
-    assert "password" not in entries[0]["description"]
+    assert response.json()["items"] == []
 
 
 def test_failed_login_is_audited_without_submitted_credentials(env, monkeypatch):
