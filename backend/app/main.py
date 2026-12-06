@@ -1,4 +1,5 @@
 import time
+from datetime import datetime, timedelta
 
 from fastapi import Depends, FastAPI, Query, Request, Response, status
 from fastapi.encoders import jsonable_encoder
@@ -9,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.audit import log_action
 from app.audit_routes import router as audit_router
 from app.config import settings
+from app.models import AuditLogEntry
 from app.analysis.status import recover_interrupted_analysis
 from app.db import SessionLocal, get_db, init_db
 from app.auth import AuthError, User, authenticate_demo_user, create_access_token, end_session, get_current_user, get_unlocked_user, start_session
@@ -64,13 +66,28 @@ async def _validation_error_handler(_: Request, exc: RequestValidationError) -> 
     return JSONResponse({"detail": jsonable_encoder(errors)}, status_code=422)
 
 
+# Failed sign-ins from anyone who can reach the server are audited, but only this many per hour, so a
+# password-guessing loop cannot fill the audit table (and the SQLite file) without limit.
+FAILED_LOGIN_AUDIT_PER_HOUR = 100
+
+
+def _audit_failed_login(db: Session) -> None:
+    since = datetime.utcnow() - timedelta(hours=1)
+    recent = (db.query(AuditLogEntry.id)
+              .filter(AuditLogEntry.actor == "anonymous", AuditLogEntry.action == "login",
+                      AuditLogEntry.timestamp >= since)
+              .limit(FAILED_LOGIN_AUDIT_PER_HOUR).count())
+    if recent < FAILED_LOGIN_AUDIT_PER_HOUR:
+        log_action(db, "anonymous", "login", detail="outcome=failed")
+
+
 @app.post("/api/auth/login", response_model=TokenResponse)
 def login(credentials: LoginRequest, db: Session = Depends(get_db)):
     user = authenticate_demo_user(credentials.username, credentials.password)
     if user is None:
         # Do not include the submitted username or password: either might be
         # sensitive, but the failed authentication attempt is still auditable.
-        log_action(db, "anonymous", "login", detail="outcome=failed")
+        _audit_failed_login(db)
         raise AuthError(
             status.HTTP_401_UNAUTHORIZED,
             "Invalid username or password.",

@@ -37,7 +37,9 @@ GAP_S = 5.0                 # DDS silence at least this long is a gap
 DDS_DOMAINS = {7: "logging", 12: "source pod", 13: "view pod"}
 
 FIELDS = ["frame.number", "frame.time_epoch", "ip.src", "ip.dst",
-          "tcp.srcport", "tcp.dstport", "udp.srcport", "udp.dstport", "tcp.flags.reset"]
+          "tcp.srcport", "tcp.dstport", "udp.srcport", "udp.dstport", "tcp.flags.reset",
+          "ipv6.src", "ipv6.dst"]     # the last two fill the address columns for IPv6 packets
+BASE_FIELDS = 9                     # rows with only the first nine columns (no IPv6 columns) still parse
 RETRANSMISSION_FILTER = "tcp.analysis.retransmission"
 
 
@@ -76,12 +78,19 @@ def _true(text: str) -> bool:
 
 def parse_fields(text: str) -> list[Packet]:
     """Rows from fields_args(). Lines that aren't a packet row are skipped."""
-    packets = []
+    return parse_fields_cut(text)[0]
+
+
+def parse_fields_cut(text: str) -> tuple[list[Packet], bool]:
+    """Like parse_fields, and whether more packet rows followed the MAX_PACKETS that were kept."""
+    packets: list[Packet] = []
     for line in text.splitlines():
         cols = line.split("\t")
-        if len(cols) < len(FIELDS):
+        if len(cols) < BASE_FIELDS:
             continue
-        number, epoch, src, dst, tsp, tdp, usp, udp_, rst = cols[:len(FIELDS)]
+        number, epoch, src, dst, tsp, tdp, usp, udp_, rst = cols[:BASE_FIELDS]
+        if len(cols) >= BASE_FIELDS + 2:
+            src, dst = src or cols[9], dst or cols[10]      # an IPv6 packet has no ip.src / ip.dst
         try:
             n, t = int(number), float(epoch)
         except ValueError:
@@ -94,10 +103,10 @@ def parse_fields(text: str) -> list[Packet]:
             proto, sport, dport = "udp", _port(usp), _port(udp_)
         else:
             proto, sport, dport = "other", None, None
-        packets.append(Packet(n, t, src or "?", dst or "?", sport, dport, proto, _true(rst)))
         if len(packets) >= MAX_PACKETS:
-            break
-    return packets
+            return packets, True
+        packets.append(Packet(n, t, src or "?", dst or "?", sport, dport, proto, _true(rst)))
+    return packets, False
 
 
 def parse_frame_numbers(text: str) -> set[int]:
@@ -119,7 +128,9 @@ def iso(t: float) -> str:
 
 
 def _endpoint(ip: str, port: Optional[int]) -> str:
-    return f"{ip}:{port}" if port is not None else ip
+    if port is None:
+        return ip
+    return f"[{ip}]:{port}" if ":" in ip else f"{ip}:{port}"      # IPv6 addresses hold colons
 
 
 def _conversation(p: Packet) -> str:
@@ -152,12 +163,12 @@ def _event(kind: str, start: float, label: str, *, end: Optional[float] = None, 
     return e
 
 
-def build(packets: list[Packet], retransmitted: set[int]) -> dict:
+def build(packets: list[Packet], retransmitted: set[int], cut: bool = False) -> dict:
     """The timeline.json content for a list of packets."""
     if not packets:
         return {"version": VERSION, "clock": "capture host", "packets": 0, "first_packet": None,
                 "last_packet": None, "bucket_s": 1, "buckets": [], "events": [], "events_total": 0,
-                "truncated": False, "gap_s": GAP_S}
+                "truncated": False, "packets_truncated": False, "gap_s": GAP_S}
     packets = sorted(packets, key=lambda p: p.time)
     first, last = packets[0].time, packets[-1].time
     events = [_event("first_packet", first, "First packet in the capture"),
@@ -215,14 +226,16 @@ def build(packets: list[Packet], retransmitted: set[int]) -> dict:
 
     return {"version": VERSION, "clock": "capture host", "packets": len(packets), "first_packet": iso(first),
             "last_packet": iso(last), "bucket_s": bucket_s, "buckets": buckets, "events": events,
-            "events_total": total, "truncated": total > len(events), "gap_s": GAP_S}
+            "events_total": total, "truncated": total > len(events),
+            # Only the first MAX_PACKETS rows are read: the picture then covers part of a larger capture.
+            "packets_truncated": cut, "gap_s": GAP_S}
 
 
 def write(capture: Path, dest: Path, run_tool: Callable[[str, list[str], int], str], timeout_s: int) -> dict:
     """Read the capture's header fields with tshark and write timeline.json. Returns its content."""
-    packets = parse_fields(run_tool("tshark", fields_args(capture), timeout_s))
+    packets, cut = parse_fields_cut(run_tool("tshark", fields_args(capture), timeout_s))
     retransmitted = parse_frame_numbers(run_tool("tshark", retransmission_args(capture), timeout_s)) if packets else set()
-    timeline = build(packets, retransmitted)
+    timeline = build(packets, retransmitted, cut)
     dest.write_text(json.dumps(timeline, indent=1))
     return timeline
 

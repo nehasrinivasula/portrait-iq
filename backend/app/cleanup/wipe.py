@@ -43,39 +43,110 @@ def session_over(db: Session, now: float | None = None) -> bool:
         r.locked_at is None and now - r.last_active_at <= settings.session_idle_timeout_seconds for r in rows)
 
 
-def _empty(folder: str) -> None:
+# What a wipe could not remove (C-4: the customer system is left as it was found). Held in memory, as names
+# only, and retried by the periodic check until it is gone. Pod names and folder paths hold no patient data.
+_left_pods: set[str] = set()
+_left_folders: set[str] = set()
+_pods_unlisted = False          # the cluster could not be read, so which pods remain is unknown
+_left_lock = threading.Lock()
+
+
+def _empty(folder: str) -> bool:
+    """Empty a working folder. True when nothing is left in it."""
     root = Path(folder)
     if not root.is_dir():
-        return
+        return True
     for entry in root.iterdir():
-        if entry.is_dir() and not entry.is_symlink():
-            shutil.rmtree(entry, ignore_errors=True)
-        else:
-            entry.unlink(missing_ok=True)
+        try:
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink(missing_ok=True)
+        except OSError:
+            log.exception("wipe: could not remove %s", entry.name)
+    return not any(root.iterdir())
 
 
-def wipe(db: Session) -> list[str]:
-    """Remove everything. Returns what could not be removed (pod names), for the server log;
-    the files and rows are removed whatever happens to the pods."""
-    failed: list[str] = []
+def pending_removals() -> list[str]:
+    """What an earlier wipe could not remove and the periodic check is still retrying."""
+    with _left_lock:
+        return sorted(_left_pods) + sorted(_left_folders) + (["tool pods (cluster not reachable)"] if _pods_unlisted else [])
+
+
+def _remove_pods(only: set[str] | None = None) -> tuple[set[str], bool]:
+    """Delete tool pods: every one, or only the named ones (a retry, so a pod a new session started in
+    the meantime is left alone). Returns the names that would not go and whether the cluster could be read."""
+    left: set[str] = set()
     try:
         runner = k8s.get_pod_runner()
         for pod in runner.list_tool_pods():
+            if only is not None and pod.name not in only:
+                continue
             try:
                 runner.delete(pod.name)
             except Exception:  # noqa: BLE001  one pod must not stop the rest of the wipe
                 log.exception("wipe: could not delete tool pod %s", pod.name)
-                failed.append(pod.name)
+                left.add(pod.name)
     except Exception:  # noqa: BLE001  no cluster reachable: files and rows still go
         log.exception("wipe: could not list tool pods")
-        failed.append("tool pods (cluster not reachable)")
+        return left, False
+    return left, True
+
+
+def wipe(db: Session) -> list[str]:
+    """Remove everything. Returns what could not be removed (pod names, folders), for the server log.
+    The rows are removed whatever happens to the pods and files; what was left is remembered and
+    retried by the periodic check (retry_leftovers) until it is gone."""
+    global _pods_unlisted
+    pods_left, listed = _remove_pods()
     for table in reversed(Base.metadata.sorted_tables):
         db.execute(table.delete())
     db.commit()
-    for folder in (settings.staging_dir, settings.job_output_dir, settings.upload_dir):
-        _empty(folder)
-    log.info("wipe: session data removed%s", f"; not removed: {failed}" if failed else "")
+    folders_left = {f for f in (settings.staging_dir, settings.job_output_dir, settings.upload_dir) if not _empty(f)}
+    with _left_lock:
+        _left_pods.clear(); _left_pods.update(pods_left)
+        _left_folders.clear(); _left_folders.update(folders_left)
+        _pods_unlisted = not listed
+    failed = pending_removals()
+    log.info("wipe: session data removed%s", f"; not removed, will retry: {failed}" if failed else "")
     return failed
+
+
+def _session_active(db: Session, now: float | None = None) -> bool:
+    now = time.time() if now is None else now
+    return any(r.locked_at is None and now - r.last_active_at <= settings.session_idle_timeout_seconds
+               for r in db.query(SessionActivity).all())
+
+
+def retry_leftovers(db: Session) -> bool:
+    """Try again to remove what an earlier wipe could not. Only while no session is active and nothing
+    is running, so a new session's pods and files are never touched. True when nothing is left."""
+    global _pods_unlisted
+    if not pending_removals():
+        return True
+    if busy(db) or _session_active(db):
+        return False
+    with _left_lock:
+        names = set(_left_pods)
+        unlisted = _pods_unlisted
+    # Which pods remain is only unknown when the cluster could not be read last time; otherwise retry
+    # exactly the pods that would not go.
+    if unlisted:
+        pods_left, listed = _remove_pods()
+    elif names:
+        pods_left, listed = _remove_pods(only=names)
+    else:
+        pods_left, listed = set(), True
+    with _left_lock:
+        folders = list(_left_folders)
+    folders_left = {f for f in folders if not _empty(f)}
+    with _left_lock:
+        _left_pods.clear(); _left_pods.update(pods_left)
+        _left_folders.clear(); _left_folders.update(folders_left)
+        _pods_unlisted = not listed
+    left = pending_removals()
+    log.info("wipe retry: %s", f"still not removed: {left}" if left else "everything is removed")
+    return not left
 
 
 def wipe_if_session_over(db: Session) -> bool:
@@ -92,7 +163,8 @@ def sweep_forever(session_factory, interval: float) -> None:
         time.sleep(interval)
         try:
             with session_factory() as db:
-                wipe_if_session_over(db)
+                if not wipe_if_session_over(db):
+                    retry_leftovers(db)
         except Exception:  # noqa: BLE001  the check must keep running
             log.exception("wipe: periodic check failed")
 

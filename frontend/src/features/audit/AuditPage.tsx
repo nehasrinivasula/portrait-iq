@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ACTION_OPTIONS, actionLabel, actionStage, describeEntry, emptyAuditFilter, getAudit, latestOffset, PAGE_SIZE, withRange, type AuditFilter, type AuditPage as Page } from "./auditApi";
+import { ACTION_OPTIONS, actionLabel, actionStage, describeEntry, emptyAuditFilter, getAudit, getLatestAudit, PAGE_SIZE, withRange, type AuditFilter, type AuditPage as Page } from "./auditApi";
 import "./audit.css";
 
 const time = new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "medium" });
@@ -13,21 +13,16 @@ export default function AuditPage() {
 
   const latest = useRef(0);
   const shownFilter = useRef<AuditFilter | null>(null);     // the filter the rows on screen belong to
-  const lastRequest = useRef<{ f: AuditFilter; at: number | null }>({ f: emptyAuditFilter(), at: null });
+  const lastRequest = useRef<{ f: AuditFilter; at: number | null; count: number }>({ f: emptyAuditFilter(), at: null, count: PAGE_SIZE });
 
-  const load = useCallback(async (f: AuditFilter, at: number | null) => {
+  const load = useCallback(async (f: AuditFilter, at: number | null, count = PAGE_SIZE) => {
     const id = ++latest.current;
-    lastRequest.current = { f, at };                      // "Try again" repeats exactly this request
+    lastRequest.current = { f, at, count };                      // "Try again" repeats exactly this request
     if (shownFilter.current !== f) setPage(null);   // never leave another filter's rows under an error
     setState("loading");
     try {
-      let from = at;
-      if (from === null) {                       // learn the total first, then open the last page
-        const head = await getAudit(f, 1, 0);
-        if (id !== latest.current) return;       // a newer request replaced this one
-        from = latestOffset(head.total, PAGE_SIZE);
-      }
-      const next = await getAudit(f, PAGE_SIZE, from);
+      // One request either way: the newest entries (server order=desc), or the page at an offset.
+      const next = at === null ? await getLatestAudit(f, PAGE_SIZE) : await getAudit(f, count, at);
       if (id !== latest.current) return;
       shownFilter.current = f;
       setPage(next);
@@ -77,7 +72,7 @@ export default function AuditPage() {
         <div className="alert error" role="alert">
           <strong>Couldn't load the audit log</strong>
           Check the connection to the server, then try again.{" "}
-          <button className="btn ghost" onClick={() => load(lastRequest.current.f, lastRequest.current.at)}>Try again</button>
+          <button className="btn ghost" onClick={() => load(lastRequest.current.f, lastRequest.current.at, lastRequest.current.count)}>Try again</button>
         </div>
       )}
       {state === "loading" && !page && <p className="muted" role="status">Loading…</p>}
@@ -105,9 +100,9 @@ export default function AuditPage() {
           <div className="audit-foot">
             <span className="muted" role="status">Showing {from}–{to} of {page.total}</span>
             <button className="btn ghost" disabled={state === "loading" || page.offset === 0}
-              onClick={() => load(filter, Math.max(0, page.offset - PAGE_SIZE))}>Older</button>
+              onClick={() => load(filter, Math.max(0, page.offset - PAGE_SIZE), Math.min(PAGE_SIZE, page.offset))}>Older</button>
             <button className="btn ghost" disabled={state === "loading" || to >= page.total}
-              onClick={() => load(filter, page.offset + PAGE_SIZE)}>Newer</button>
+              onClick={() => load(filter, page.offset + page.items.length)}>Newer</button>
             <button className="btn ghost" disabled={state === "loading"} onClick={() => load(filter, null)}>Latest</button>
           </div>
         </>

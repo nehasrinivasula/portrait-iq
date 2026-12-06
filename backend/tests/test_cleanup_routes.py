@@ -183,3 +183,33 @@ def test_logout_rejects_a_nonsense_leftover_count(client, headers):
 
 def test_logout_without_a_token_is_refused(client):
     assert client.post("/api/auth/logout").status_code == 401
+
+
+def test_what_a_wipe_could_not_remove_is_retried_until_it_is_gone(client, headers, engine, runner):
+    from pathlib import Path
+    from app.cleanup import wipe as wipe_mod
+    runner.fail.add("piq-tshark-aaaa")                       # the cluster refuses the first time
+    with sessionmaker(bind=engine)() as db:
+        db.add(Job(id="job-done", mode="live", status="done"))
+        db.commit()
+    assert client.post("/api/auth/logout", headers=headers).status_code == 204
+    assert wipe_mod.pending_removals() == ["piq-tshark-aaaa"]
+    with sessionmaker(bind=engine)() as db:
+        assert db.query(Job).count() == 0                     # rows are gone whatever happens to the pod
+        assert not wipe_mod.retry_leftovers(db)               # still refused: still pending, not forgotten
+        runner.fail.clear()
+        assert wipe_mod.retry_leftovers(db)                   # the periodic check removes it
+    assert runner.deleted == ["piq-tshark-aaaa"] and wipe_mod.pending_removals() == []
+
+
+def test_a_retry_never_touches_a_new_session(client, headers, engine, runner, creds):
+    from app.cleanup import wipe as wipe_mod
+    runner.fail.add("piq-tshark-aaaa")
+    assert client.post("/api/auth/logout", headers=headers).status_code == 204
+    runner.fail.clear()
+    new = client.post("/api/auth/login", json=creds).json()["access_token"]       # a new engineer signs in
+    assert client.get("/api/auth/me", headers={"Authorization": f"Bearer {new}"}).status_code == 200
+    with sessionmaker(bind=engine)() as db:
+        assert not wipe_mod.retry_leftovers(db)               # waits: a session is active
+    assert runner.deleted == []
+    wipe_mod._left_pods.clear()                               # leave no state for other tests

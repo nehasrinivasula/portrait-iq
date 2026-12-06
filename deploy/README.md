@@ -107,18 +107,19 @@ make pod-check      # from inside the pod: does the Log Export API answer?
 `make secrets` has run, the app starts but every route except `/health` and
 `/api/plugins` returns 503 (login not configured).
 
-**Kubernetes diagnostics needs read access outside our namespace.** `make deploy`
-also applies, read-only (get and list, nothing else):
+**Kubernetes diagnostics is off by default** (`K8S_DIAGNOSTICS = false`) because it needs read
+access outside our namespace. Set `K8S_DIAGNOSTICS = true` in `deploy/lab.mk` and `make deploy`
+applies, read-only (get and list, nothing else):
 
-- a ClusterRole for **nodes** (nodes aren't in any namespace), and
+- a ClusterRole for **nodes** (nodes aren't in any namespace; `deploy/k8s-diagnostics/`), and
 - a Role for **pods and events in Portrait's namespace** (`LOG_EXPORT_NAMESPACE`,
   `pm`), from `deploy/k8s-portrait/`.
 
 The app still can't change anything outside its own namespace, and it never reads
 Secrets, ConfigMaps or pod logs. This does change access on GE's cluster, so **get
-the mentors' approval before the first deploy that includes it**. The pod reads the
+the mentors' approval before the first deploy with it on**. The pod reads the
 namespaces listed in `K8S_DIAGNOSTICS_NAMESPACES` (ours and Portrait's, set by
-`make deploy`).
+`make deploy`). A later `make deploy` with it back at `false` removes that access again.
 
 Then open `http://192.168.0.3:30080/docs` from a laptop on the lab switch.
 `make status` and `make logs` show what the pod is doing. On an Apple-silicon
