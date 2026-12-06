@@ -10,7 +10,7 @@ from datetime import datetime
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.analysis.engine import run_analysis
+from app.analysis.engine import AnalysisInProgress, run_analysis
 from app.audit import log_action
 from app.models import AnalysisRun
 
@@ -30,6 +30,11 @@ def run_in_background(bind, job_id: str, actor: str, session_id) -> None:
         log_action(db, actor, "findings_run", detail=f"job={job_id} auto=true", session_id=session_id)
         db.commit()
         run_analysis(db, job_id)
+    except AnalysisInProgress:
+        # A manual run (or the job pipeline) already holds this collection; it will produce the
+        # findings, so there is nothing to do and this is not a failure.
+        log.info("automatic pattern detection for %s skipped: already running", job_id)
+        db.rollback()
     except Exception as e:  # noqa: BLE001 - nothing here may reach the caller; the type is recorded below
         log.exception("automatic pattern detection for %s failed", job_id)
         db.rollback()

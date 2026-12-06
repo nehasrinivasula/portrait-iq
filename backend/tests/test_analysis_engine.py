@@ -12,9 +12,9 @@ from sqlalchemy import create_engine, inspect, text
 import app.analysis.engine as engine_module
 from app import db as dbmodule
 from app.analysis.coverage import coverage_report
-from app.analysis.engine import run_analysis
+from app.analysis.engine import AnalysisInProgress, run_analysis
 from app.analysis.findings import findings_for
-from app.models import Job, NormalizedEvent, Signal, SignalEvidence
+from app.models import AnalysisRun, Job, NormalizedEvent, Signal, SignalEvidence
 
 T0 = datetime(2024, 6, 2, 10, 0, 0)
 
@@ -150,3 +150,52 @@ def test_init_db_adds_the_evidence_columns_to_an_older_signals_table(tmp_path, m
     assert inspect(old).has_table("signal_evidence")
     with old.connect() as c:
         assert c.execute(text("SELECT title FROM signals WHERE id = 's1'")).scalar_one() == "old"
+
+
+# Cross-process "one run per collection" guard (the lock lives in the database, not in memory, because
+# the manual run and the acquisition worker are separate processes). A claim is simulated by writing the
+# AnalysisRun row another process would have written.
+
+def _claim_row(db, status, ran_at, job_id="job-1"):
+    db.merge(AnalysisRun(job_id=job_id, status=status, ran_at=ran_at, events_scanned=None, error=None))
+    db.commit()
+
+
+def test_a_fresh_running_claim_blocks_a_second_run(seeded):
+    # Another process is analysing job-1 right now.
+    _claim_row(seeded, "running", datetime.utcnow())
+    with pytest.raises(AnalysisInProgress):
+        run_analysis(seeded, "job-1")
+    # It did not touch the findings, and the other run's claim still stands.
+    assert seeded.query(Signal).filter(Signal.job_id == "job-1").count() == 0
+    assert seeded.get(AnalysisRun, "job-1").status == "running"
+
+
+def test_a_stale_running_claim_is_reclaimed(seeded):
+    # A run that claimed the collection but was killed long ago must not wedge it forever.
+    _claim_row(seeded, "running", datetime.utcnow() - timedelta(minutes=20))
+    signals = run_analysis(seeded, "job-1")
+    assert {s.rule_id for s in signals} == {"ping_timeout", "dds_security", "healthcheck_noise"}
+    run = seeded.get(AnalysisRun, "job-1")
+    assert run.status == "ok" and run.events_scanned and run.events_scanned > 0
+
+
+def test_a_completed_run_releases_the_claim_so_the_next_one_can_run(seeded):
+    run_analysis(seeded, "job-1")
+    assert seeded.get(AnalysisRun, "job-1").status == "ok"
+    # A second run is not blocked by the first (the claim was released), and does not double the findings.
+    run_analysis(seeded, "job-1")
+    assert seeded.query(Signal).filter(Signal.job_id == "job-1").count() == 3
+
+
+def test_any_pre_existing_signals_are_cleared_by_job_id_not_a_stale_list(seeded):
+    # A signal left behind out-of-band (e.g. by an earlier overlapping run) is still cleared, because the
+    # replace deletes by job_id rather than a list read at the start of the call.
+    seeded.add(Signal(job_id="job-1", rule_id="ghost", title="stale", severity="warning", count=1,
+                      status="unconfirmed", actions_json="[]"))
+    seeded.commit()
+    signals = run_analysis(seeded, "job-1")
+    assert "ghost" not in {s.rule_id for s in signals}
+    assert seeded.query(Signal).filter(Signal.job_id == "job-1").count() == 3
+    ids = {s.id for s in seeded.query(Signal).all()}
+    assert {e.signal_id for e in seeded.query(SignalEvidence).all()} <= ids   # no orphaned evidence

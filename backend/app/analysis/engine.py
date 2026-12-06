@@ -8,11 +8,11 @@ never held in memory, and every event is offered to every rule: an event may sup
 finding. Running it again replaces the collection's earlier signals instead of adding duplicates.
 """
 import json
-import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Iterable, Optional
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.analysis.rules import RULES
@@ -26,14 +26,47 @@ TOP_DEVICES = 10
 
 # One run per collection at a time. Two runs at once (an acquisition finishing while someone clicks Run)
 # would each delete "the old findings" and each add new ones, leaving the collection with both sets.
-# In-process only, which is enough while the API runs as one process.
-_locks: dict[str, threading.Lock] = {}
-_locks_guard = threading.Lock()
+# The manual run (API process) and the automatic one (the acquisition worker is a separate process --
+# see app/tasks/launcher.py) can collide, so the guard lives in the shared database, not in memory.
+# A 'running' row older than this is treated as stale and reclaimed, so a killed run cannot wedge the
+# collection forever (a clean failure already records "failed" and releases it).
+_STALE_RUN = timedelta(minutes=15)
 
 
-def _lock_for(job_id: str) -> threading.Lock:
-    with _locks_guard:
-        return _locks.setdefault(job_id, threading.Lock())
+class AnalysisInProgress(Exception):
+    """Another run already holds this collection. run_analysis raises it when it cannot claim the
+    collection; callers skip (the background worker and the job pipeline) or surface a 409 (the manual
+    POST /jobs/{id}/findings/run)."""
+
+
+def _claim(db: Session, job_id: str) -> bool:
+    """Atomically mark this collection's analysis 'running', but only if no fresh run already holds it.
+    Returns True when this caller won the claim. The compare-and-set is a single UPDATE (plus an INSERT
+    for a never-analysed collection), so two processes cannot both win: the database serialises the
+    write, and the loser sees the row already 'running'."""
+    now = datetime.utcnow()
+    stale_before = now - _STALE_RUN
+    won = db.query(AnalysisRun).filter(
+        AnalysisRun.job_id == job_id,
+        or_(AnalysisRun.status != "running", AnalysisRun.ran_at < stale_before),
+    ).update(
+        {"status": "running", "ran_at": now, "events_scanned": None, "error": None},
+        synchronize_session=False,
+    )
+    if won:
+        db.commit()
+        return True
+    # No row changed: either a fresh 'running' row holds it, or the collection has no row yet.
+    if db.query(AnalysisRun.job_id).filter(AnalysisRun.job_id == job_id).first() is not None:
+        db.rollback()
+        return False
+    try:
+        db.add(AnalysisRun(job_id=job_id, status="running", ran_at=now, events_scanned=None, error=None))
+        db.commit()
+        return True
+    except IntegrityError:          # another process inserted the first row between our check and insert
+        db.rollback()
+        return False
 
 
 def iter_events(db: Session, job_id: str, batch: Optional[int] = None) -> Iterable[EventRow]:
@@ -53,20 +86,19 @@ def iter_events(db: Session, job_id: str, batch: Optional[int] = None) -> Iterab
 
 
 def run_analysis(db: Session, job_id: str, rules: tuple = RULES) -> list[Signal]:
-    """Run the rules over the collection and replace its findings. One at a time per collection."""
-    with _lock_for(job_id):
-        # Say so before the work starts, so a manual run shows as running too, and if the work fails
-        # the status says failed instead of staying "running".
-        db.merge(AnalysisRun(job_id=job_id, status="running", ran_at=datetime.utcnow(), events_scanned=None, error=None))
+    """Run the rules over the collection and replace its findings. One run at a time per collection,
+    across processes: raises AnalysisInProgress if another run already holds it. Claiming the collection
+    also records it as "running", so the UI shows "analysing...", and a failure records "failed"."""
+    if not _claim(db, job_id):
+        raise AnalysisInProgress(job_id)
+    try:
+        return _run_locked(db, job_id, rules)
+    except Exception as e:
+        db.rollback()
+        db.merge(AnalysisRun(job_id=job_id, status="failed", ran_at=datetime.utcnow(),
+                             events_scanned=None, error=type(e).__name__))
         db.commit()
-        try:
-            return _run_locked(db, job_id, rules)
-        except Exception as e:
-            db.rollback()
-            db.merge(AnalysisRun(job_id=job_id, status="failed", ran_at=datetime.utcnow(),
-                                 events_scanned=None, error=type(e).__name__))
-            db.commit()
-            raise
+        raise
 
 
 def _counted(rows: Iterable[EventRow], counter: list) -> Iterable[EventRow]:
@@ -79,11 +111,12 @@ def _run_locked(db: Session, job_id: str, rules: tuple) -> list[Signal]:
     scanned = [0]
     found = scan(_counted(iter_events(db, job_id), scanned), rules)
 
-    # Replace, don't append: running twice must not double every finding.
-    old = [s.id for s in db.query(Signal.id).filter(Signal.job_id == job_id).all()]
-    if old:
-        db.query(SignalEvidence).filter(SignalEvidence.signal_id.in_(old)).delete(synchronize_session=False)
-        db.query(Signal).filter(Signal.id.in_(old)).delete(synchronize_session=False)
+    # Replace, don't append: running twice must not double every finding. Delete every current signal
+    # for this collection by job_id (not a list read earlier in this call) so the clear covers whatever
+    # is actually there -- a run can never leave a doubled set behind.
+    sig_ids = select(Signal.id).where(Signal.job_id == job_id)
+    db.query(SignalEvidence).filter(SignalEvidence.signal_id.in_(sig_ids)).delete(synchronize_session=False)
+    db.query(Signal).filter(Signal.job_id == job_id).delete(synchronize_session=False)
 
     signals: list[Signal] = []
     for rule in rules:

@@ -87,9 +87,29 @@ def test_a_failed_background_run_is_recorded_not_raised_and_keeps_the_old_findin
     assert len(findings_for(job, "job-1")) == 1                        # the earlier findings are still there
 
 
-def test_one_collection_gets_one_lock():
-    assert analysis_engine._lock_for("a") is analysis_engine._lock_for("a")
-    assert analysis_engine._lock_for("a") is not analysis_engine._lock_for("b")
+def test_a_second_process_cannot_run_the_same_collection_at_once(job, engine):
+    # The guard lives in the database, so a run started by another process (its own session/connection
+    # on the same database) is seen here. The manual run and the acquisition worker are separate
+    # processes, which is exactly this case.
+    add_events(job)
+    job.commit()
+    with sessionmaker(bind=engine)() as other:          # stands in for the other process
+        other.merge(AnalysisRun(job_id="job-1", status="running", ran_at=datetime.utcnow()))
+        other.commit()
+    with pytest.raises(analysis_engine.AnalysisInProgress):
+        run_analysis(job, "job-1")
+    assert findings_for(job, "job-1") == []              # the blocked run touched nothing
+
+
+def test_the_guard_is_per_collection(job, engine):
+    # A run in flight for one collection does not block a different one.
+    job.add(Job(id="job-2", mode="live", status="done"))
+    add_events(job, job_id="job-2")
+    job.merge(AnalysisRun(job_id="job-1", status="running", ran_at=datetime.utcnow()))
+    job.commit()
+    assert [f.rule_id for f in findings_for(job, "job-2")] == []
+    run_analysis(job, "job-2")                           # job-1 being "running" does not block job-2
+    assert [f.rule_id for f in findings_for(job, "job-2")] == ["ping_timeout"]
 
 
 def test_status_before_any_run(job):

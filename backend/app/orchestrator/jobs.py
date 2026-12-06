@@ -17,7 +17,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.analysis.engine import run_analysis
+from app.analysis.engine import AnalysisInProgress, run_analysis
 from app.audit import log_action
 from app.collectors import k8s
 from app.collectors.base import Collector, CollectorResult, PluginError, ResourceLimits, reason_for
@@ -189,7 +189,12 @@ def run_job(
                 cleanup_failures = _cleanup_all(db, job, started)
 
             elif step == "package":
-                run_analysis(db, job.id)  # writes Signal rows
+                try:
+                    run_analysis(db, job.id)  # writes Signal rows
+                except AnalysisInProgress:
+                    # Another run (e.g. automatic detection after acquisition) already holds this
+                    # collection; it will produce the findings, so skip rather than duplicate them.
+                    log.info("pattern detection for %s skipped at packaging: already running", job.id)
                 # The zip itself is built on request, from the Export page
                 # (app/packaging, SCRUM-61), so masking can be chosen then.
 

@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app import uploads
 from app.analysis.coverage import coverage_report
-from app.analysis.engine import run_analysis
+from app.analysis.engine import AnalysisInProgress, run_analysis
 from app.analysis.findings import findings_for
 from app.analysis.status import findings_status
 from app.audit import log_action
@@ -426,7 +426,10 @@ def run_findings(job_id: str, db: Session = Depends(get_db), user: User = Depend
     if db.get(Job, job_id) is None:
         raise HTTPException(404, "job not found")
     log_action(db, user.id, "findings_run", detail=f"job={job_id}", session_id=user.session_id)
-    run_analysis(db, job_id)
+    try:
+        run_analysis(db, job_id)
+    except AnalysisInProgress:
+        raise HTTPException(409, "Analysis is already running for this collection; try again in a moment.")
     return findings_for(db, job_id)
 
 
