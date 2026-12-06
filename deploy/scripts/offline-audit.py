@@ -17,9 +17,11 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 REMOTE = re.compile(r"^(?:https?:)?//", re.I)
+JS_NETWORK_URL = re.compile(
+    r"\b(?:fetch|WebSocket|EventSource|import|URL|sendBeacon)\s*\(\s*['\"]((?:https?:)?//[^'\"]+)", re.I)
 CSS_URL = re.compile(r"url\(\s*['\"]?([^)'\"]+)", re.I)
 CSS_IMPORT = re.compile(r"@import\s+['\"]([^'\"]+)", re.I)
-ATTRS = {"src", "href", "poster", "data"}
+RESOURCE_ATTRS = {"src", "poster", "data"}
 PRIVATE_V4 = tuple(ipaddress.ip_network(net) for net in
                    ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16"))
 PRIVATE_V6 = tuple(ipaddress.ip_network(net) for net in ("fc00::/7", "fe80::/10", "::1/128"))
@@ -29,15 +31,34 @@ class AssetReferences(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.refs: list[str] = []
+        self.inline_tag: str | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        if tag in {"script", "style"}:
+            self.inline_tag = tag
         for key, value in attrs:
             if not value:
                 continue
-            if key in ATTRS:
+            if key in RESOURCE_ATTRS or (key == "href" and tag == "link") or (key == "action" and tag == "form"):
                 self.refs.append(value)
             elif key == "srcset":
                 self.refs.extend(part.strip().split()[0] for part in value.split(",") if part.strip())
+        if tag == "meta" and (values.get("http-equiv") or "").lower() == "refresh":
+            content = values.get("content") or ""
+            match = re.search(r"(?:^|;)\s*url\s*=\s*['\"]?([^'\";\s]+)", content, re.I)
+            if match:
+                self.refs.append(match.group(1))
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == self.inline_tag:
+            self.inline_tag = None
+
+    def handle_data(self, data: str) -> None:
+        if self.inline_tag == "script":
+            self.refs.extend(JS_NETWORK_URL.findall(data))
+        elif self.inline_tag == "style":
+            self.refs.extend(CSS_URL.findall(data) + CSS_IMPORT.findall(data))
 
 
 def asset_violations(dist: Path) -> list[str]:
@@ -54,11 +75,14 @@ def asset_violations(dist: Path) -> list[str]:
         elif path.suffix == ".css":
             css = path.read_text(encoding="utf-8")
             refs = CSS_URL.findall(css) + CSS_IMPORT.findall(css)
+        elif path.suffix in {".js", ".mjs"}:
+            refs = JS_NETWORK_URL.findall(path.read_text(encoding="utf-8"))
         else:
             continue
         for ref in refs:
             if REMOTE.match(ref):
-                bad.append(f"{path.relative_to(dist)}: {ref}")
+                host = urlparse(ref if not ref.startswith("//") else "https:" + ref).hostname or "(missing host)"
+                bad.append(f"{path.relative_to(dist)}: {host}")
     return bad
 
 
@@ -77,14 +101,18 @@ def is_internal(host: str, allowed: set[str]) -> bool:
 def har_violations(path: Path, allowed: set[str]) -> tuple[Counter[str], Counter[str]]:
     data = json.loads(path.read_text(encoding="utf-8"))
     entries = data["log"]["entries"]
+    if not entries:
+        raise ValueError("HAR has no requests; record the complete browser workflow and export it again")
     seen: Counter[str] = Counter()
     bad: Counter[str] = Counter()
     for entry in entries:
         url = entry["request"]["url"]
         parsed = urlparse(url)
+        if parsed.scheme in {"data", "blob"}:
+            continue
         host = parsed.hostname or "(missing host)"
         seen[host] += 1
-        if parsed.scheme not in ("http", "https") or not is_internal(host, allowed):
+        if parsed.scheme not in ("http", "https", "ws", "wss") or not is_internal(host, allowed):
             bad[host] += 1
     return seen, bad
 
@@ -117,7 +145,7 @@ def source_violations(registry: str, base_image: str, apt_url: str,
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    assets = sub.add_parser("assets", help="reject external HTML/CSS asset references in a Vite build")
+    assets = sub.add_parser("assets", help="reject external HTML/CSS/JS references in a Vite build")
     assets.add_argument("dist", type=Path)
     har = sub.add_parser("har", help="reject public runtime requests in a private browser HAR")
     har.add_argument("file", type=Path)

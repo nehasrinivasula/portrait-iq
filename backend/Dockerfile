@@ -38,7 +38,12 @@ ENV PATH=/opt/venv/bin:$PATH
 WORKDIR /app
 COPY requirements.txt .
 RUN if [ -n "$PIP_INDEX_URL" ]; then \
-      pip --isolated install --no-cache-dir --index-url "$PIP_INDEX_URL" -r requirements.txt; \
+      if [ "${PIP_INDEX_URL#http://}" != "$PIP_INDEX_URL" ]; then \
+        PIP_HOST=$(python3 -c 'import sys; from urllib.parse import urlparse; print(urlparse(sys.argv[1]).hostname or "")' "$PIP_INDEX_URL"); \
+        pip --isolated install --no-cache-dir --trusted-host "$PIP_HOST" --index-url "$PIP_INDEX_URL" -r requirements.txt; \
+      else \
+        pip --isolated install --no-cache-dir --index-url "$PIP_INDEX_URL" -r requirements.txt; \
+      fi; \
     else pip install --no-cache-dir -r requirements.txt; fi
 
 COPY app ./app

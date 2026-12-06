@@ -73,9 +73,17 @@ python3 deploy/scripts/offline-audit.py har dist/offline/network.har \
   --allow-host miniedge.hospital.internal
 ```
 
-`offline-audit` builds the frontend and rejects external HTML/CSS asset URLs.
+`offline-audit` builds the frontend and rejects external HTML/CSS references
+and literal JavaScript network calls, including inline scripts and styles,
+form actions and meta refresh redirects.
+Ordinary navigation links are not treated as asset requests. The report prints
+hostnames and counts, not URL paths or query strings. The static JavaScript
+check covers literal URLs passed directly to common network APIs; use the HAR
+to verify dynamic URLs assembled at runtime.
 Open the deployed UI in a fresh browser session with the Network panel
 recording. Export a HAR after completing the workflow below. The HAR checker
+rejects an empty capture, accepts internal WebSocket traffic, and ignores
+browser-local `data:` and `blob:` entries. It
 prints hostnames and counts only; it fails if a request goes to a public host.
 It permits RFC 1918, loopback, link-local and Kubernetes `.svc`/`.local`
 addresses; use `--allow-host` only for an approved internal DNS name. Check

@@ -26,6 +26,25 @@ def test_bundled_assets_reject_cdn_and_css_import(tmp_path):
     assert any("fonts.example.test" in item for item in bad)
 
 
+def test_bundled_assets_scan_js_inline_code_forms_and_redirects(tmp_path):
+    (tmp_path / "index.html").write_text(
+        '<a href="https://docs.example.test/help">Help</a>'
+        '<form action="https://forms.example.test/send"></form>'
+        '<meta http-equiv="refresh" content="0; url=https://redirect.example.test/">'
+        '<style>@import url(https://fonts.example.test/a.css)</style>'
+        '<script>fetch("https://inline.example.test/api")</script>'
+    )
+    (tmp_path / "app.js").write_text('fetch("https://runtime.example.test/api")')
+    bad = audit.asset_violations(tmp_path)
+    assert len(bad) == 5
+    assert all("docs.example.test" not in item for item in bad)
+    assert all("/send" not in item for item in bad)  # no URL path or query output
+    assert {item.split(": ")[1] for item in bad} == {
+        "forms.example.test", "redirect.example.test", "fonts.example.test",
+        "inline.example.test", "runtime.example.test",
+    }
+
+
 def test_runtime_audit_allows_only_internal_hosts(tmp_path):
     import json
 
@@ -51,6 +70,31 @@ def test_runtime_audit_accepts_approved_internal_dns_only(tmp_path):
     ]}}))
     _, bad = audit.har_violations(har, {"miniedge.hospital.internal"})
     assert bad == {"public.example.test": 1}
+
+
+def test_runtime_audit_accepts_internal_websocket_and_local_urls(tmp_path):
+    import json
+
+    har = tmp_path / "network.har"
+    har.write_text(json.dumps({"log": {"entries": [
+        {"request": {"url": "wss://miniedge.svc.cluster.local/ws"}},
+        {"request": {"url": "data:text/plain,hello"}},
+        {"request": {"url": "blob:http://localhost/abc"}},
+        {"request": {"url": "wss://public.example.test/ws"}},
+    ]}}))
+    seen, bad = audit.har_violations(har, set())
+    assert sum(seen.values()) == 2
+    assert bad == {"public.example.test": 1}
+
+
+def test_empty_har_fails_instead_of_claiming_runtime_passed(tmp_path):
+    import json
+    import pytest
+
+    har = tmp_path / "network.har"
+    har.write_text(json.dumps({"log": {"entries": []}}))
+    with pytest.raises(ValueError, match="no requests"):
+        audit.har_violations(har, set())
 
 
 def test_missing_build_fails_closed(tmp_path):
