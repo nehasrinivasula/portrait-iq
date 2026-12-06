@@ -7,8 +7,10 @@ import type { TaskProgress } from "../tasks/tasksApi";
 import { acquireCmsForJob, acquireForJob, listSources, type AcquisitionResult } from "../logs/logsApi";
 import TimeFramePicker from "../logs/TimeFramePicker";
 import { defaultTimeFrame, resolveTimeFrame, toApi } from "../logs/timeframe";
-import { getJobConfiguration, listPlugins, startJob, uploadPcap, type Job, type JobConfiguration, type Plugin } from "./api";
+import { getJobConfiguration, listPlugins, startJob, uploadFile, uploadRtiFile, type Job, type JobConfiguration, type Plugin } from "./api";
 import { PrometheusTsdbOptions, RtiOptions, TsharkOptions } from "./ToolOptions";
+import type { RtiArtifactId } from "./options";
+import type { RtiUploadState } from "./ToolOptions";
 import { buildOptions, defaultChoices, validateChoices, validateTargetIp } from "./options";
 import { useJobs } from "../jobs/JobsContext";
 import DeviceFinder from "../devices/DeviceFinder";
@@ -60,9 +62,13 @@ export default function PluginPicker({ onStarted, locked }: {
   const [frame, setFrame] = useState(defaultTimeFrame);
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [uploadName, setUploadName] = useState<string | null>(null);
-  const [uploadError, setUploadError] = useState<string | null>(null);
+  // Per-tool upload state: tshark and rti can each import a file independently.
+  type UploadState = { name: string | null; busy: boolean; error: string | null };
+  const [uploads, setUploads] = useState<Record<"tshark", UploadState>>({
+    tshark: { name: null, busy: false, error: null },
+  });
+  // RTI takes both exports at once: which file landed as which, and what was refused.
+  const [rtiUpload, setRtiUpload] = useState<RtiUploadState>({ names: {}, busy: false, errors: [] });
   const [startError, setStartError] = useState<string | null>(null);
   const [touched, setTouched] = useState<Set<string>>(new Set());   // fields left once: their errors show from then on
   const [limitsOpen, setLimitsOpen] = useState(false);
@@ -82,10 +88,8 @@ export default function PluginPicker({ onStarted, locked }: {
       setChoices((current) => ({ ...current,
         tshark: { ...current.tshark, durationS: String(config.tshark.duration_s), interfaceName: config.tshark.interface,
           preset: config.tshark.filter_preset as typeof current.tshark.preset },
-        rti: { domain: config.rti.domain, durationS: String(config.rti.duration_s) },
         netshoot: { ports: config.netshoot.ports.join(", "), dnsNames: config.netshoot.dns_names.join(", "),
           extraTargets: config.netshoot.extra_targets.join(", ") },
-        prometheus_tsdb: { scope: config.prometheus_tsdb.scope as typeof current.prometheus_tsdb.scope },
       }));
     }).catch((e) => setConfigError(messageFor(e)));
     listPlugins()
@@ -132,9 +136,6 @@ export default function PluginPicker({ onStarted, locked }: {
     ...(selected.has("tshark") && Number(choices.tshark.durationS) !== defaults.tshark.duration_s ? ["tshark.duration_s"] : []),
     ...(selected.has("tshark") && choices.tshark.interfaceName !== defaults.tshark.interface ? ["tshark.interface"] : []),
     ...(selected.has("tshark") && choices.tshark.preset !== defaults.tshark.filter_preset ? ["tshark.filter_preset"] : []),
-    ...(selected.has("rti") && choices.rti.domain !== defaults.rti.domain ? ["rti.domain"] : []),
-    ...(selected.has("rti") && Number(choices.rti.durationS) !== defaults.rti.duration_s ? ["rti.duration_s"] : []),
-    ...(selected.has("prometheus_tsdb") && choices.prometheus_tsdb.scope !== defaults.prometheus_tsdb.scope ? ["prometheus_tsdb.scope"] : []),
     ...(selected.has("netshoot") && choices.netshoot.ports !== defaults.netshoot.ports.join(", ") ? ["netshoot.ports"] : []),
     ...(selected.has("netshoot") && choices.netshoot.dnsNames !== defaults.netshoot.dns_names.join(", ") ? ["netshoot.dns_names"] : []),
     ...(selected.has("netshoot") && choices.netshoot.extraTargets !== defaults.netshoot.extra_targets.join(", ") ? ["netshoot.extra_targets"] : []),
@@ -142,28 +143,50 @@ export default function PluginPicker({ onStarted, locked }: {
   const fieldErrors = useMemo(() => validateChoices(selected, choices), [selected, choices]);
   const window = useMemo(() => resolveTimeFrame(frame), [frame]);
   const nothingToDo = selected.size === 0 && !logsOn;
-  const valid = !ipError && !limitError && !nothingToDo && Object.keys(fieldErrors).length === 0 && !uploading && (!logsOn || window.ok);
+  const anyUploading = uploads.tshark.busy || rtiUpload.busy;
+  const valid = !ipError && !limitError && !nothingToDo && Object.keys(fieldErrors).length === 0 && !anyUploading && (!logsOn || window.ok);
 
   const toggle = (name: string, on: boolean) =>
     setSelected((s) => { const n = new Set(s); on ? n.add(name) : n.delete(name); return n; });
   const allOn = !!plugins?.length && plugins.every((p) => selected.has(p.name));
   const selectAll = () => setSelected(allOn ? new Set() : new Set(plugins?.map((p) => p.name)));
 
-  async function onFile(file: File | undefined) {
+  async function uploadInto(
+    tool: "tshark", kind: string, file: File | undefined, apply: (id: string | null) => void,
+  ) {
     if (!file) return;
-    setUploadError(null);
-    setUploading(true);
+    setUploads((u) => ({ ...u, [tool]: { name: u[tool].name, busy: true, error: null } }));
     try {
-      const res = await uploadPcap(file);
-      setUploadName(file.name);
-      setChoices((c) => ({ ...c, tshark: { ...c.tshark, uploadId: res.upload_id } }));
+      const res = await uploadFile(file, kind);
+      setUploads((u) => ({ ...u, [tool]: { name: file.name, busy: false, error: null } }));
+      apply(res.upload_id);
     } catch (e) {
-      setUploadName(null);
-      setChoices((c) => ({ ...c, tshark: { ...c.tshark, uploadId: null } }));
-      setUploadError(messageFor(e));
-    } finally {
-      setUploading(false);
+      setUploads((u) => ({ ...u, [tool]: { name: null, busy: false, error: messageFor(e) } }));
+      apply(null);
     }
+  }
+
+  const onTsharkFile = (file: File | undefined) =>
+    uploadInto("tshark", "pcap", file, (id) => setChoices((c) => ({ ...c, tshark: { ...c.tshark, uploadId: id } })));
+  async function onRtiFiles(files: File[]) {
+    if (!files.length) return;
+    setRtiUpload((u) => ({ ...u, busy: true, errors: [] }));
+    const errors: string[] = [];
+    for (const file of files) {
+      try {
+        const res = await uploadRtiFile(file);
+        // A second file of the same type replaces the first.
+        setChoices((c) => ({ ...c, rti: { files: { ...c.rti.files, [res.artifact]: res.upload_id } } }));
+        setRtiUpload((u) => ({ ...u, names: { ...u.names, [res.artifact]: file.name } }));
+      } catch (e) {
+        errors.push(`${file.name}: ${messageFor(e)}`);
+      }
+    }
+    setRtiUpload((u) => ({ ...u, busy: false, errors }));
+  }
+  function onRtiRemove(artifact: RtiArtifactId) {
+    setChoices((c) => { const files = { ...c.rti.files }; delete files[artifact]; return { ...c, rti: { files } }; });
+    setRtiUpload((u) => { const names = { ...u.names }; delete names[artifact]; return { ...u, names }; });
   }
 
   async function onSubmit(e: FormEvent) {
@@ -264,10 +287,13 @@ export default function PluginPicker({ onStarted, locked }: {
                 </div>
                 {on && p.name === "tshark" && (
                   <TsharkOptions uid={uid} choices={choices} onChoices={setChoices} errors={fieldErrors}
-                    upload={{ name: uploadName, busy: uploading, error: uploadError, onFile }} />
+                    upload={{ ...uploads.tshark, onFile: onTsharkFile }} />
                 )}
-                {on && p.name === "rti" && <RtiOptions uid={uid} choices={choices} onChoices={setChoices} errors={fieldErrors} />}
-                {on && p.name === "prometheus_tsdb" && <PrometheusTsdbOptions uid={uid} choices={choices} onChoices={setChoices} />}
+                {on && p.name === "rti" && (
+                  <RtiOptions uid={uid} choices={choices} errors={fieldErrors}
+                    upload={rtiUpload} onFiles={onRtiFiles} onRemove={onRtiRemove} />
+                )}
+                {on && p.name === "prometheus_tsdb" && <PrometheusTsdbOptions />}
                 {on && p.name === "netshoot" && <div className="plugin-options">
                   {([
                     ["Ports", "ports", "ports"], ["DNS names", "dnsNames", "dnsNames"],
@@ -354,7 +380,7 @@ export default function PluginPicker({ onStarted, locked }: {
       {/* Start stays in view at the bottom of the screen, with what it will do or what is stopping it. */}
       <div className="action-bar">
         <span className={problem ? "text-error action-bar-text" : "action-bar-text"} role={problem ? "alert" : "status"}>{problem ?? summary}</span>
-        <button className="btn" type="submit" disabled={busy || uploading || locked}>{label}</button>
+        <button className="btn" type="submit" disabled={busy || anyUploading || locked}>{label}</button>
       </div>
     </form>
   );

@@ -1,0 +1,4 @@
+# Minimal: Prometheus requires a config file, but the viewer scrapes nothing --
+# it only replays the extracted blocks. No scrape_configs, no remote_write.
+global:
+  scrape_interval: 1m   # unused; present so the file is valid

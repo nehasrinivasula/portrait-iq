@@ -74,6 +74,13 @@ export default function JobPanel() {
                 <>
                   <p>{r.summary}</p>
                   <Link to={toolDetailsPath(job.id, r.tool)}>{r.tool === "netshoot" ? "View network checks" : "View details"}</Link>
+                  {r.tool === "prometheus_tsdb" && (
+                    <div className="job-actions">
+                      <Link to={`${toolDetailsPath(job.id, r.tool)}/viewer`} state={{ autoStart: true }} className="btn">
+                        View in Grafana
+                      </Link>
+                    </div>
+                  )}
                   {r.warnings.map((w) => <div key={w} className="alert warn" role="status">{w}</div>)}
                 </>
               )}

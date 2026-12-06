@@ -1,7 +1,11 @@
 import * as Label from "@radix-ui/react-label";
 import * as RadioGroup from "@radix-ui/react-radio-group";
 import DurationField from "./DurationField";
-import { RTI_DOMAINS, RTI_DURATION, TSDB_SCOPES, TSHARK_DURATION, TSHARK_PRESETS, type Choices, type TsdbScope, type TsharkChoice } from "./options";
+import RtiExportGuide from "./RtiExportGuide";
+import {
+  RTI_ARTIFACTS, TSHARK_DURATION, TSHARK_PRESETS,
+  type Choices, type RtiArtifactId, type TsharkChoice,
+} from "./options";
 
 interface Props {
   uid: string;
@@ -85,36 +89,71 @@ export function TsharkOptions({ uid, choices, onChoices, errors, upload }: Props
   );
 }
 
-export function RtiOptions({ uid, choices, onChoices, errors }: Omit<Props, "upload">) {
-  const r = choices.rti;
+/** What the RTI upload box shows: the file name behind each detected export, and what was refused. */
+export interface RtiUploadState {
+  names: Partial<Record<RtiArtifactId, string>>;
+  busy: boolean;
+  errors: string[];
+}
+
+export function RtiOptions({ uid, choices, errors, upload, onFiles, onRemove }: Omit<Props, "upload" | "onChoices"> & {
+  upload: RtiUploadState;
+  onFiles: (files: File[]) => void;
+  onRemove: (artifact: RtiArtifactId) => void;
+}) {
+  const files = choices.rti.files;
+  const problem = upload.errors.length ? upload.errors : errors["rti.upload"] ? [errors["rti.upload"]] : [];
+
   return (
     <div className="plugin-options">
+      <RtiExportGuide />
+
       <div className="field">
-        <span className="filter-label" id={`${uid}-r-dom`}>DDS domain</span>
-        <RadioGroup.Root className="segmented" aria-labelledby={`${uid}-r-dom`} value={String(r.domain)}
-          onValueChange={(v) => onChoices({ ...choices, rti: { ...r, domain: Number(v) } })}>
-          {RTI_DOMAINS.map((d) => <RadioGroup.Item key={d} value={String(d)} className="seg"><span>Domain {d}</span></RadioGroup.Item>)}
-        </RadioGroup.Root>
+        <div className="file-pick-row">
+        <span className="filter-label">Upload RTI files</span>
+        <div className="file-pick">
+          <input id={`${uid}-r-file`} className="file-hidden" type="file" multiple accept=".xml,.ser"
+            aria-invalid={problem.length > 0}
+            onChange={(e) => { onFiles(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
+          <label htmlFor={`${uid}-r-file`} className="btn ghost">Choose files</label>
+        </div>
+        </div>
+        <div className="hint">
+          Choose the Admin Console .xml and the RTI Monitor .ser together, or one at a time. We check which is which.
+          {upload.busy && " Checking…"}
+        </div>
+
+        <ul className="rti-files" aria-label="Uploaded RTI files">
+          {RTI_ARTIFACTS.map((a) => (
+            <li key={a.id} className={files[a.id] ? "got" : "need"}>
+              <span className="rti-file-mark" aria-hidden="true">{files[a.id] ? "✓" : "○"}</span>
+              <span className="rti-file-text">
+                <strong>{a.label}</strong>
+                <span className="muted">{files[a.id] ? upload.names[a.id] ?? "Uploaded" : a.how}</span>
+              </span>
+              {files[a.id] && (
+                <button type="button" className="link-btn" onClick={() => onRemove(a.id)}
+                        aria-label={`Remove the ${a.label}`}>Remove</button>
+              )}
+            </li>
+          ))}
+        </ul>
+
+        {problem.length > 0 && (
+          <div className="error-text" role="alert">
+            {problem.map((m) => <p key={m}>{m}</p>)}
+          </div>
+        )}
       </div>
-      <DurationField id={`${uid}-r-dur`} label="Listen time" value={r.durationS}
-        onChange={(v) => onChoices({ ...choices, rti: { ...r, durationS: v } })} limits={RTI_DURATION} error={errors["rti.duration"]}
-        hint="Reports which hosts and topics are active, never message contents." />
     </div>
   );
 }
 
-export function PrometheusTsdbOptions({ uid, choices, onChoices }: Omit<Props, "upload" | "errors">) {
-  const p = choices.prometheus_tsdb;
+/** No settings: the export is always the whole database. */
+export function PrometheusTsdbOptions() {
   return (
     <div className="plugin-options">
-      <div className="field">
-        <span className="filter-label" id={`${uid}-p-scope`}>Export range</span>
-        <RadioGroup.Root className="segmented" aria-labelledby={`${uid}-p-scope`} value={p.scope}
-          onValueChange={(v) => onChoices({ ...choices, prometheus_tsdb: { scope: v as TsdbScope } })}>
-          {TSDB_SCOPES.map((s) => <RadioGroup.Item key={s.id} value={s.id} className="seg"><span>{s.label}</span></RadioGroup.Item>)}
-        </RadioGroup.Root>
-        <div className="hint">A full export copies the entire database (large); a window copies only recent data.</div>
-      </div>
+      <div className="hint">Always copies the whole database, which can be large. The export is not masked.</div>
     </div>
   );
 }

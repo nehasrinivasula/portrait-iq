@@ -9,6 +9,7 @@ const links = [
   { to: "/", label: "Home", end: true },
   { to: "/run", label: "Run diagnostics" },
   { to: "/logs", label: "Logs" },
+  { to: "/grafana", label: "Grafana Viewer" },
   { to: "/export", label: "Exports" },
 ];
 
