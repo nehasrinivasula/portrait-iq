@@ -56,6 +56,7 @@ def _apply_audit_compatibility_columns() -> None:
     """
     additions = (
         ("audit_log", "session_id", "VARCHAR"),
+        ("devices", "session_id", "VARCHAR"),   # discovery devices belong to one login session
         ("jobs", "requested_by", "VARCHAR"),
         ("jobs", "session_id", "VARCHAR"),
         ("jobs", "error", "TEXT"),
@@ -79,7 +80,7 @@ def _apply_audit_compatibility_columns() -> None:
     inspector = inspect(engine)
     present = {
         table: {column["name"] for column in inspector.get_columns(table)}
-        for table in {"audit_log", "jobs", "normalized_events", "signals"}
+        for table in {"audit_log", "devices", "jobs", "normalized_events", "signals"}
         if inspector.has_table(table)
     }
     with engine.begin() as connection:

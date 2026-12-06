@@ -175,7 +175,7 @@ def list_plugins(user: User = Depends(get_unlocked_user)):
 @router.get("/devices", response_model=list[DeviceOut])
 def list_devices(db: Session = Depends(get_db), user: User = Depends(get_active_user)):
     log_action(db, user.id, "devices_view", detail="", session_id=user.session_id)
-    return db.query(Device).all()
+    return db.query(Device).filter(Device.session_id == user.session_id).all()
 
 
 @router.post("/discover", response_model=DiscoveryOut)
@@ -189,7 +189,7 @@ def discover(req: DiscoverRequest, db: Session = Depends(get_db), user: User = D
         raise HTTPException(409, str(e))
     except PluginError as e:
         raise HTTPException(502, f"Device search failed: {e}")
-    rows = discovery.save(db, result)
+    rows = discovery.save(db, result, user.session_id)
     log_action(db, user.id, "discover", detail=(
         f"system={result.node_ip} found={len(rows)} "
         f"kinds={sorted({row.kind for row, _ in rows})} traffic={result.captured}"))
@@ -204,8 +204,8 @@ def discover(req: DiscoverRequest, db: Session = Depends(get_db), user: User = D
 def update_device(device_id: str, req: DeviceUpdate, db: Session = Depends(get_db),
                   user: User = Depends(get_active_user)):
     """Correct a discovered name or role (D-7). Later searches keep it."""
-    device = db.get(Device, device_id)
-    if device is None:
+    device = db.query(Device).filter(Device.id == device_id, Device.session_id == user.session_id).first()
+    if device is None:   # also another session's device: not found, so its id is not confirmed
         raise HTTPException(404, "device not found")
     changes = req.model_dump(exclude_none=True)
     if not changes:
