@@ -39,8 +39,7 @@ NETSHOOT_IMAGE = registry.lab.local:5000/netshoot:v0.13
 TSHARK_IMAGE = portrait-iq-tshark:offline-1
 TSDB_VIEWER_PROM_IMAGE = registry.lab.local:5000/prometheus:v3.5.0
 TSDB_VIEWER_GRAFANA_IMAGE = registry.lab.local:5000/grafana:12.3.0
-# Only if your internal mirror names do not end in .local or .svc:
-# OFFLINE_ALLOWED_HOSTS = apt.hospital.internal,pypi.hospital.internal
+OFFLINE_ALLOWED_HOSTS = registry.lab.local,apt.lab.local,pypi.lab.local,npm.lab.local
 ```
 
 The image tag is explicit because changing a mirrored base image or package
@@ -76,7 +75,8 @@ present locally before the run.
 
 **Frontend:** `frontend/src/main.tsx` imports Source Sans Pro from the local
 `@fontsource` package; the production build bundles fonts with the CSS.
-`offline-frontend-image` builds the nginx SPA image from approved internal
+`offline-frontend-image` runs the bundled-asset audit before building the
+nginx SPA image from approved internal
 sources and saves it for `image-load`. The web pod serves the app on the
 lab NodePort and proxies `/api` and `/health` to the backend. Keep its
 internal npm mirror available during the image build; the built image needs
@@ -102,7 +102,7 @@ recording. Export a HAR after completing the workflow below. The HAR checker
 rejects an empty capture, accepts internal WebSocket traffic, and ignores
 browser-local `data:` and `blob:` entries. It
 prints hostnames and counts only; it fails if a request goes to a public host.
-It permits RFC 1918, loopback, link-local and Kubernetes `.svc`/`.local`
+It permits RFC 1918, loopback, link-local and Kubernetes `.svc.cluster.local`
 addresses; use `--allow-host` only for an approved internal DNS name. Check
 redirects and WebSocket connections manually too, since browser HAR exports
 vary in how they record them. A static scan cannot prove all runtime behavior;

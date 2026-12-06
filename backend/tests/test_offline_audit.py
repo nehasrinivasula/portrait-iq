@@ -110,6 +110,33 @@ def test_runtime_audit_accepts_internal_websocket_and_local_urls(tmp_path):
     assert bad == {"public.example.test": 1}
 
 
+def test_host_policy_requires_explicit_approval_for_other_local_names():
+    assert audit.is_internal("axone.pm.svc.cluster.local", set())
+    assert audit.is_internal("api.localhost", set())
+    assert not audit.is_internal("telemetry.evil.local", set())
+    assert not audit.is_internal("exfil.svc", set())
+    assert audit.is_internal("registry.lab.local", {"registry.lab.local"})
+
+
+def test_runtime_audit_skips_malformed_entries_but_requires_valid_requests(tmp_path):
+    import json
+    import pytest
+
+    har = tmp_path / "network.har"
+    malformed = [{}, {"request": {}}, {"request": {"url": None}}, None]
+    har.write_text(json.dumps({"log": {"entries": malformed + [
+        {"request": {"url": "http://api.localhost/logs"}},
+        {"request": {"url": "https://telemetry.evil.local/collect"}},
+    ]}}))
+    seen, bad = audit.har_violations(har, set())
+    assert sum(seen.values()) == 2
+    assert bad == {"telemetry.evil.local": 1}
+
+    har.write_text(json.dumps({"log": {"entries": malformed}}))
+    with pytest.raises(ValueError, match="no auditable requests"):
+        audit.har_violations(har, set())
+
+
 def test_empty_har_fails_instead_of_claiming_runtime_passed(tmp_path):
     import json
     import pytest
@@ -131,7 +158,8 @@ def test_offline_build_sources_require_internal_mirrors_and_registry():
     assert audit.source_violations(
         "registry.lab.local:5000", "registry.lab.local:5000/ubuntu:22.04",
         "http://apt.lab.local/ubuntu", "http://pypi.lab.local/simple",
-        "registry.lab.local:5000/netshoot:v0.13", set(),
+        "registry.lab.local:5000/netshoot:v0.13",
+        {"registry.lab.local", "apt.lab.local", "pypi.lab.local"},
     ) == []
     bad = audit.source_violations(
         "docker.io", "ubuntu:22.04", "https://archive.ubuntu.com/ubuntu",
@@ -145,10 +173,10 @@ def test_additional_images_and_npm_registry_are_internal():
     assert audit.image_source_violations(
         "registry.lab.local:5000",
         ["registry.lab.local:5000/node:22-alpine", "registry.lab.local:5000/nginx:1.27.3-alpine"],
-        "http://npm.lab.local/", set(),
+        "http://npm.lab.local/", {"registry.lab.local", "npm.lab.local"},
     ) == []
     bad = audit.image_source_violations(
         "registry.lab.local:5000", ["docker.io/node:22-alpine"],
-        "https://registry.npmjs.org/", set(),
+        "https://registry.npmjs.org/", {"registry.lab.local"},
     )
     assert len(bad) == 2

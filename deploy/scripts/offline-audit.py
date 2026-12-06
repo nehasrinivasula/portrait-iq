@@ -101,7 +101,7 @@ def asset_violations(dist: Path) -> list[str]:
 
 def is_internal(host: str, allowed: set[str]) -> bool:
     host = host.lower().rstrip(".")
-    if host in allowed or host == "localhost" or host.endswith((".svc", ".svc.cluster.local", ".local")):
+    if host in allowed or host == "localhost" or host.endswith((".localhost", ".svc.cluster.local")):
         return True
     try:
         address = ipaddress.ip_address(host)
@@ -119,14 +119,25 @@ def har_violations(path: Path, allowed: set[str]) -> tuple[Counter[str], Counter
     seen: Counter[str] = Counter()
     bad: Counter[str] = Counter()
     for entry in entries:
-        url = entry["request"]["url"]
-        parsed = urlparse(url)
+        if not isinstance(entry, dict) or not isinstance(entry.get("request"), dict):
+            continue
+        url = entry["request"].get("url")
+        if not isinstance(url, str) or not url:
+            continue
+        try:
+            parsed = urlparse(url)
+            host = parsed.hostname or "(missing host)"
+        except ValueError:
+            seen["(invalid host)"] += 1
+            bad["(invalid host)"] += 1
+            continue
         if parsed.scheme in {"data", "blob"}:
             continue
-        host = parsed.hostname or "(missing host)"
         seen[host] += 1
         if parsed.scheme not in ("http", "https", "ws", "wss") or not is_internal(host, allowed):
             bad[host] += 1
+    if not seen:
+        raise ValueError("HAR has no auditable requests; record the complete browser workflow and export it again")
     return seen, bad
 
 

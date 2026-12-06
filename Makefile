@@ -71,7 +71,7 @@ OFFLINE_NGINX_IMAGE ?=
 OFFLINE_NPM_REGISTRY ?=
 OFFLINE_PROM_IMAGE ?=
 OFFLINE_GRAFANA_IMAGE ?=
-OFFLINE_ALLOWED_HOSTS ?=# comma-separated extra internal DNS names for apt/pip/registry
+OFFLINE_ALLOWED_HOSTS ?=# comma-separated approved internal DNS names for apt/pip/registry
 # A content hash of exactly what the backend image is built from (the Dockerfile
 # and the files it COPYs: requirements.txt and app/). A changed image gets a new
 # tag so `kubectl apply` rolls the pod on its own; an unchanged image keeps its
@@ -195,7 +195,6 @@ offline-image:  ## Build the backend using only approved internal image/package 
 	$(call require,UBUNTU_IMAGE)
 	$(call require,APT_MIRROR)
 	$(call require,PIP_INDEX_URL)
-	@case "$(UBUNTU_IMAGE)" in "$(OFFLINE_REGISTRY)"/*) ;; *) echo "UBUNTU_IMAGE must come from OFFLINE_REGISTRY" >&2; exit 2;; esac
 	@$(PYTHON) deploy/scripts/offline-audit.py sources --registry "$(OFFLINE_REGISTRY)" \
 		--base-image "$(UBUNTU_IMAGE)" --apt-url "$(APT_MIRROR)" --pip-url "$(PIP_INDEX_URL)" \
 		--allow-hosts "$(OFFLINE_ALLOWED_HOSTS)"
@@ -211,8 +210,6 @@ offline-tool-images:  ## Prepare Netshoot/tshark from approved internal sources
 	$(call require,APT_MIRROR)
 	$(call require,OFFLINE_NETSHOOT_IMAGE)
 	$(call require,OFFLINE_TSHARK_IMAGE)
-	@case "$(UBUNTU_IMAGE)" in "$(OFFLINE_REGISTRY)"/*) ;; *) echo "UBUNTU_IMAGE must come from OFFLINE_REGISTRY" >&2; exit 2;; esac
-	@case "$(OFFLINE_NETSHOOT_IMAGE)" in "$(OFFLINE_REGISTRY)"/*) ;; *) echo "OFFLINE_NETSHOOT_IMAGE must come from OFFLINE_REGISTRY" >&2; exit 2;; esac
 	@$(PYTHON) deploy/scripts/offline-audit.py sources --registry "$(OFFLINE_REGISTRY)" \
 		--base-image "$(UBUNTU_IMAGE)" --apt-url "$(APT_MIRROR)" --netshoot-image "$(OFFLINE_NETSHOOT_IMAGE)" \
 		--allow-hosts "$(OFFLINE_ALLOWED_HOSTS)"
@@ -232,6 +229,7 @@ offline-frontend-image:  ## Build + save the SPA image from an internal npm regi
 	@$(PYTHON) deploy/scripts/offline-audit.py image-sources --registry "$(OFFLINE_REGISTRY)" \
 		--image "$(OFFLINE_NODE_IMAGE)" --image "$(OFFLINE_NGINX_IMAGE)" \
 		--npm-url "$(OFFLINE_NPM_REGISTRY)" --allow-hosts "$(OFFLINE_ALLOWED_HOSTS)"
+	@$(MAKE) --no-print-directory offline-audit
 	@$(MAKE) --no-print-directory frontend-image NODE_IMAGE="$(OFFLINE_NODE_IMAGE)" \
 		NGINX_IMAGE="$(OFFLINE_NGINX_IMAGE)" NPM_REGISTRY="$(OFFLINE_NPM_REGISTRY)" \
 		FRONTEND_TAG="$(OFFLINE_FRONTEND_TAG)"
