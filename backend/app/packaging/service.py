@@ -812,8 +812,31 @@ def _add_cms_snap(ctx: _Ctx, sys_dir: Path, got: dict[str, list[str]], step: Ste
         # The snap is in the export zip as it came (masking is off) and the scanner cannot read inside it.
         scans.append(_file_entry("cms_logs", snap,
                                  ArtifactScan(reason="archive (zip): its contents are not scanned"), True))
+        _delete_built_snap(ctx, client, snap, step)
     except SourceError as e:
         step.issues.append(Issue("CMS logs", str(e)))
+
+
+def _delete_built_snap(ctx: _Ctx, client, snap: str, step: Step) -> None:
+    """A snap this app built is removed from the CMS once it is in the export, so snaps do not pile up on a live
+    GE service. Only a snap whose name a finished cms_generate task recorded is ever deleted; one somebody else
+    made is left alone. A failed delete is a note on the step, never a failed export."""
+    from app.audit import log_action
+    from app.config import settings
+    from app.models import BackgroundTask
+    from app.sources.base import SourceError
+    from app.tasks.service import task_result
+    if not settings.cms_generate_enabled:
+        return
+    built = ctx.db.query(BackgroundTask).filter(BackgroundTask.kind == "cms_generate", BackgroundTask.status == "done").all()
+    if not any((task_result(t) or {}).get("filename") == snap for t in built):
+        return
+    try:
+        client.delete(snap)
+    except SourceError as e:
+        step.issues.append(Issue("CMS logs", f"The snap is in the export, but it could not be deleted from the CMS: {e}"))
+        return
+    log_action(ctx.db, ctx.status.requested_by, "cms_snap_deleted", detail=f"snap={snap} after export")
 
 
 # Troubleshooting items a run's own tools produce: key -> does this (tool, file) count.

@@ -73,3 +73,27 @@ def test_newest_uses_the_made_at_time_not_the_name_order():
     assert newest([old_window_made_later, new_window_made_earlier]) == old_window_made_later
     assert newest(["a.tar", "b.tar"]) == "b.tar"
     assert newest([]) is None
+
+
+def test_delete_calls_the_cms_delete_endpoint():
+    seen = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen["method"], seen["path"] = req.method, req.url.path
+        return httpx.Response(204)
+    _client(handler).delete("a.zip")
+    assert seen == {"method": "DELETE", "path": "/cms/sprsnap/delete/a.zip"}
+
+
+@pytest.mark.parametrize("name", ["", "../x.zip", "a/b.zip", "a\\b.zip"])
+def test_delete_refuses_a_path_instead_of_a_file_name(name):
+    called = []
+    with pytest.raises(SourceError):
+        _client(lambda req: called.append(1) or httpx.Response(204)).delete(name)
+    assert called == []
+
+
+def test_delete_reports_an_http_error_without_the_body():
+    with pytest.raises(SourceError) as e:
+        _client(lambda req: httpx.Response(500, text="secret internals")).delete("a.zip")
+    assert "secret" not in str(e.value)

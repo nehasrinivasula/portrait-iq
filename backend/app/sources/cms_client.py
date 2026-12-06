@@ -1,5 +1,5 @@
 """Client for the CMS log-snap API (/cms/sprsnap/*): list, earliest date, download and, only when asked,
-generate. It never deletes a snap on the live system.
+generate and delete. delete() removes the one snap it is told to; the app only names snaps it built itself.
 
 Checked against the lab's axone-compute-management service on 2026-12-06: the endpoints need no login, the list
 is a JSON array of filenames, startdate is plain text, and generate answers at once with plain text naming the
@@ -89,6 +89,15 @@ class CmsClient:
             waited += poll_s
             if on_wait:
                 on_wait(waited)
+
+    def delete(self, filename: str) -> None:
+        """Delete one snap from the live CMS. This WRITES to it: the caller must only name a snap it built."""
+        if not filename or "/" in filename or "\\" in filename or ".." in filename:
+            raise SourceError("That is not a snap file name.")
+        try:
+            self._http.delete(f"/cms/sprsnap/delete/{filename}").raise_for_status()
+        except httpx.HTTPError as e:
+            raise SourceError(f"The CMS snap could not be deleted ({type(e).__name__}).") from None
 
     def download(self, filename: str, out: Path) -> Path:
         out.parent.mkdir(parents=True, exist_ok=True)

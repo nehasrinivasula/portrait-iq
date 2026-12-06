@@ -937,3 +937,64 @@ def test_audit_json_tells_what_was_done_without_sign_in_or_page_views(env):
     assert audit["results"] == [{"tool": "netshoot", "outcome": "ok"}, {"tool": "tshark", "outcome": "ok"},
                                 {"tool": "rti", "outcome": "error"}]
     assert audit["export"]["by"] == "tester" and audit["export"]["masked"] is True
+
+
+# --- CMS snaps this app built are deleted from the CMS once an export has them ---------------------------------
+
+def _cms_export(env, tmp_path, monkeypatch, *, built, enabled=True, delete_fails=False):
+    """Export imported logs unmasked with a fake CMS holding one snap; returns (zip names, step issues, deleted names)."""
+    import json as _json
+    from app.models import BackgroundTask
+    client, seed = env
+    _import_unassigned(seed, tmp_path)
+    monkeypatch.setattr("app.config.settings.cms_base_url", "http://cms.invalid")
+    monkeypatch.setattr("app.config.settings.cms_generate_enabled", enabled)
+    deleted: list[str] = []
+    if built:
+        seed.add(BackgroundTask(kind="cms_generate", requested_by="tester", status="done",
+                                params="{}", result=_json.dumps({"filename": "mine.zip"})))
+        seed.commit()
+
+    class FakeCms:
+        def __init__(self, *_a, **_k): ...
+        def list_snaps(self): return ["mine.zip"]
+        def download(self, name, out):
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(b"PK")
+            return out
+        def delete(self, name):
+            if delete_fails:
+                from app.sources.base import SourceError
+                raise SourceError("The CMS snap could not be deleted (HTTPStatusError).")
+            deleted.append(name)
+
+    monkeypatch.setattr("app.sources.cms_client.CmsClient", FakeCms)
+    assert client.post("/api/jobs/unassigned/package", json={"mask": False}).status_code == 202
+    s = client.get("/api/jobs/unassigned/package").json()
+    zf, _ = _unassigned_report(client)
+    issues = [i["reason"] for st in s["steps"] for i in st["issues"]]
+    return zf.namelist(), issues, deleted, seed
+
+
+def test_a_snap_the_app_built_is_deleted_from_the_cms_after_export(env, tmp_path, monkeypatch):
+    names, issues, deleted, seed = _cms_export(env, tmp_path, monkeypatch, built=True)
+    assert "system/cms_logs/mine.zip" in names
+    assert deleted == ["mine.zip"]
+    from app.models import AuditLogEntry
+    assert any(a.action == "cms_snap_deleted" and "mine.zip" in a.detail for a in seed.query(AuditLogEntry).all())
+
+
+def test_a_snap_somebody_else_made_is_never_deleted(env, tmp_path, monkeypatch):
+    names, _, deleted, _ = _cms_export(env, tmp_path, monkeypatch, built=False)
+    assert "system/cms_logs/mine.zip" in names and deleted == []
+
+
+def test_nothing_is_deleted_unless_generate_is_enabled(env, tmp_path, monkeypatch):
+    _, _, deleted, _ = _cms_export(env, tmp_path, monkeypatch, built=True, enabled=False)
+    assert deleted == []
+
+
+def test_a_failed_delete_is_a_note_not_a_failed_export(env, tmp_path, monkeypatch):
+    names, issues, deleted, _ = _cms_export(env, tmp_path, monkeypatch, built=True, delete_fails=True)
+    assert "system/cms_logs/mine.zip" in names and deleted == []
+    assert any("could not be deleted from the CMS" in i for i in issues)

@@ -36,7 +36,7 @@ GRAFANA_BASE_URL ?=#  in-cluster Grafana for the system-health collector (SCRUM-
 PROMETHEUS_TSDB_HOSTPATH ?=#  node path to the Prometheus data dir for the TSDB export (SCRUM-105); empty = off
 CORE_DUMPS ?= false#  core dump collection (root pod reading /var/crash and /var/corefiles volumes); needs mentor approval
 CMS_BASE_URL ?=#  CMS snap API, e.g. http://axone-compute-management.compute.svc.cluster.local; empty = off
-CMS_GENERATE ?= false#  let the app ask the CMS to build a snap (writes to a live GE service); needs approval
+CMS_GENERATE ?= false#  let the app build a snap on the CMS and delete the ones it built after export (writes to a live GE service); needs approval
 TSDB_VIEWER ?= false#  true to enable viewing an exported TSDB in Grafana (SCRUM-131); needs `make tool-images`
 FIREWALL_SSH_HOST_KEY ?=#  the node's SSH host key line ("ssh-ed25519 AAAA...") so the firewall tool can verify the node (SCRUM-126)
 PROMETHEUS_TSDB_URL ?=#  in-cluster Prometheus for the TSDB snapshot admin API (SCRUM-105); needs --web.enable-admin-api

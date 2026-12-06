@@ -62,8 +62,8 @@ class Settings(BaseSettings):
     axone_timeout_seconds: int = 60
     # CMS log snaps (/cms/sprsnap/*). Base URL only; auth is not known yet.
     cms_base_url: str | None = None
-    # Asking the CMS to build a new snap (POST /cms/sprsnap/generate) writes to a live
-    # GE service, so it is off until the mentors approve it. Reading and downloading
+    # Asking the CMS to build a new snap (POST /cms/sprsnap/generate), and deleting the ones we built
+    # after an export has them, write to a live GE service, so both are off until the mentors approve. Reading and downloading
     # existing snaps does not need this. A 5-minute snap was ~63 MB (2026-12-06).
     cms_generate_enabled: bool = False
     cms_generate_max_window_minutes: int = 30

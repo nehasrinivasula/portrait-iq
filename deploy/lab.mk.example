@@ -99,5 +99,6 @@ SECRETS_DIR          =
 # ClusterIP, which changes when the service is recreated.
 # CMS_BASE_URL = http://axone-compute-management.compute.svc.cluster.local
 # true lets the app ask the CMS to BUILD a snap for a window: that writes a file on a live
-# GE service (a 5-minute snap was ~63 MB), so get approval first. Default: false.
+# GE service (a 5-minute snap was ~63 MB), so get approval first. It also lets the app delete a
+# snap it built once an export has downloaded it (never one it did not build). Default: false.
 # CMS_GENERATE = true
