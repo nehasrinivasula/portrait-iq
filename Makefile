@@ -216,6 +216,7 @@ offline-tool-images:  ## Prepare Netshoot/tshark from approved internal sources
 	@$(MAKE) --no-print-directory tool-images NETSHOOT_IMAGE="$(OFFLINE_NETSHOOT_IMAGE)" TSHARK_IMAGE="$(OFFLINE_TSHARK_IMAGE)"
 
 offline-audit:  ## Build the frontend and check its assets for public URLs
+	cd frontend && npm ci $(if $(strip $(OFFLINE_NPM_REGISTRY)),--registry "$(OFFLINE_NPM_REGISTRY)" --replace-registry-host=always,)
 	cd frontend && npm run build
 	$(PYTHON) deploy/scripts/offline-audit.py assets frontend/dist
 

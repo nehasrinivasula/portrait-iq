@@ -19,8 +19,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 # pod grants, and no setuid dumpcap is needed for that.
 RUN echo "wireshark-common wireshark-common/install-setuid boolean false" | debconf-set-selections \
     && if [ -n "$APT_MIRROR" ]; then \
-         . /etc/os-release; suite="${VERSION_CODENAME:-}"; test -n "$suite"; \
-         rm -f /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; \
+         . /etc/os-release && suite="${VERSION_CODENAME:-}" && test -n "$suite" && \
+         rm -f /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources && \
          printf 'deb %s %s main restricted universe multiverse\ndeb %s %s-updates main restricted universe multiverse\ndeb %s %s-security main restricted universe multiverse\n' \
            "$APT_MIRROR" "$suite" "$APT_MIRROR" "$suite" "$APT_MIRROR" "$suite" > /etc/apt/sources.list; \
        fi \

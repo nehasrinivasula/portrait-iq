@@ -64,8 +64,24 @@ def test_template_path_still_reports_fixed_external_host(tmp_path):
     (tmp_path / "app.js").write_text(
         'fetch(`https://cdn.example.test/${version}.js`);'
         'fetch(`https://${internalHost}/api`);'
+        'fetch(`http://[${ipv6}]/api`);'
     )
     assert audit.asset_violations(tmp_path) == ["app.js: cdn.example.test"]
+
+
+def test_template_suffix_cannot_hide_fixed_public_host_prefix(tmp_path):
+    (tmp_path / "index.html").write_text("<main></main>")
+    (tmp_path / "app.js").write_text('fetch(`https://cdn.evil.test${region}.net/x`);')
+    assert audit.asset_violations(tmp_path) == ["app.js: cdn.evil.test"]
+
+
+def test_json_and_webmanifest_references_are_audited(tmp_path):
+    (tmp_path / "index.html").write_text("<main></main>")
+    (tmp_path / "config.json").write_text('{"api": {"url": "https://api.example.test/v1"}}')
+    (tmp_path / "site.webmanifest").write_text('{"icons": [{"src": "https://cdn.example.test/icon.png"}]}')
+    assert set(audit.asset_violations(tmp_path)) == {
+        "config.json: api.example.test", "site.webmanifest: cdn.example.test",
+    }
 
 
 def test_runtime_audit_allows_only_internal_hosts(tmp_path):
@@ -103,6 +119,8 @@ def test_runtime_audit_accepts_internal_websocket_and_local_urls(tmp_path):
         {"request": {"url": "wss://miniedge.svc.cluster.local/ws"}},
         {"request": {"url": "data:text/plain,hello"}},
         {"request": {"url": "blob:http://localhost/abc"}},
+        {"request": {"url": "chrome-extension://example/panel.html"}},
+        {"request": {"url": "file:///tmp/local.html"}},
         {"request": {"url": "wss://public.example.test/ws"}},
     ]}}))
     seen, bad = audit.har_violations(har, set())

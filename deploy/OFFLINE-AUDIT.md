@@ -75,9 +75,10 @@ present locally before the run.
 
 **Frontend:** `frontend/src/main.tsx` imports Source Sans Pro from the local
 `@fontsource` package; the production build bundles fonts with the CSS.
-`offline-frontend-image` runs the bundled-asset audit before building the
-nginx SPA image from approved internal
-sources and saves it for `image-load`. The web pod serves the app on the
+`offline-frontend-image` installs the locked frontend dependencies from the
+approved internal npm registry, runs the bundled-asset audit, then builds the
+nginx SPA image from approved internal sources and saves it for `image-load`.
+The web pod serves the app on the
 lab NodePort and proxies `/api` and `/health` to the backend. Keep its
 internal npm mirror available during the image build; the built image needs
 no npm service at runtime.
@@ -90,7 +91,7 @@ python3 deploy/scripts/offline-audit.py har dist/offline/network.har \
   --allow-host miniedge.hospital.internal
 ```
 
-`offline-audit` builds the frontend and rejects external HTML/CSS references
+`offline-audit` runs `npm ci`, builds the frontend and rejects external HTML/CSS/JSON/webmanifest references
 and literal JavaScript network calls, including inline scripts and styles,
 form actions and meta refresh redirects.
 Ordinary navigation links are not treated as asset requests. The report prints

@@ -64,6 +64,17 @@ class AssetReferences(HTMLParser):
             self.refs.extend(CSS_URL.findall(data) + CSS_IMPORT.findall(data))
 
 
+def json_strings(value: object) -> list[str]:
+    """Find URL-valued fields in emitted JSON and web manifests."""
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, list):
+        return [item for child in value for item in json_strings(child)]
+    if isinstance(value, dict):
+        return [item for child in value.values() for item in json_strings(child)]
+    return []
+
+
 def asset_violations(dist: Path) -> list[str]:
     if not dist.is_dir() or not (dist / "index.html").is_file():
         raise ValueError(f"built frontend not found at {dist}; run npm run build first")
@@ -81,6 +92,8 @@ def asset_violations(dist: Path) -> list[str]:
         elif path.suffix in {".js", ".mjs"}:
             js = path.read_text(encoding="utf-8")
             refs = JS_NETWORK_URL.findall(js) + JS_IMPORT_URL.findall(js) + JS_XHR_URL.findall(js)
+        elif path.suffix in {".json", ".webmanifest"}:
+            refs = json_strings(json.loads(path.read_text(encoding="utf-8")))
         else:
             continue
         for ref in refs:
@@ -88,7 +101,13 @@ def asset_violations(dist: Path) -> list[str]:
                 parsed_ref = ref if not ref.startswith("//") else "https:" + ref
                 authority = parsed_ref.split("://", 1)[1].split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
                 if "${" in authority:
-                    continue  # dynamic host: the HAR must establish its destination
+                    prefix = authority.split("${", 1)[0]
+                    if not prefix.strip("[.:"):
+                        continue  # fully dynamic host (including bracketed IPv6)
+                    # A fixed host prefix can still reach a public address. Fail closed
+                    # without printing the template expression or URL path.
+                    bad.append(f"{path.relative_to(dist)}: {prefix.rstrip('.')}")
+                    continue
                 try:
                     host = urlparse(parsed_ref).hostname or "(missing host)"
                 except ValueError:
@@ -126,15 +145,15 @@ def har_violations(path: Path, allowed: set[str]) -> tuple[Counter[str], Counter
             continue
         try:
             parsed = urlparse(url)
+            if parsed.scheme not in {"http", "https", "ws", "wss"}:
+                continue  # browser-local and other non-network schemes cannot egress
             host = parsed.hostname or "(missing host)"
         except ValueError:
             seen["(invalid host)"] += 1
             bad["(invalid host)"] += 1
             continue
-        if parsed.scheme in {"data", "blob"}:
-            continue
         seen[host] += 1
-        if parsed.scheme not in ("http", "https", "ws", "wss") or not is_internal(host, allowed):
+        if not is_internal(host, allowed):
             bad[host] += 1
     if not seen:
         raise ValueError("HAR has no auditable requests; record the complete browser workflow and export it again")
