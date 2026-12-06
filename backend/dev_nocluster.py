@@ -7,7 +7,9 @@ What is real and what is faked:
     the log search API (an empty dev database gets 420 made-up events),
     tshark "import" mode (needs tshark/editcap on PATH or WIRESHARK_BIN_DIR).
   - Faked: the tool-pod runner and, for Kubernetes diagnostics, the cluster API (a
-    made-up node, pods and events). Netshoot "runs" its checks against a stand-in
+    made-up node, pods and events). A made-up finished run with a capture
+    timeline and its own logs (capture clock an hour behind) is added once, for
+    the capture + log timeline page. Netshoot "runs" its checks against a stand-in
     that answers instantly, with traceroute failing so the warning path shows.
     Nothing here talks to a cluster or a device.
 
@@ -193,14 +195,76 @@ def _seed_sample_events() -> None:
         db.commit()
 
 
+DEMO_JOB = "dev-timeline-demo"
+
+
+def _seed_timeline_demo() -> None:
+    """A finished run with a capture timeline and its own logs, so the capture + log timeline page has
+    something to show without tshark or a cluster. The capture's clock is an hour behind the logs, so the
+    clock-skew warning and its suggested offset show. Made-up addresses (192.0.2.0/24) and text only."""
+    import json
+    from datetime import datetime, timedelta, timezone
+
+    from app.collectors import capture_timeline as ct
+    from app.db import SessionLocal
+    from app.models import Job, NormalizedEvent
+    from app.orchestrator.jobs import _record, job_output_dir
+
+    with SessionLocal() as db:
+        if db.get(Job, DEMO_JOB) is not None:
+            return
+        start = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=15)
+        e0 = start.timestamp() - 3600          # the capture host's clock, an hour behind
+        dds = 7400 + 250 * 12
+        packets, n = [], 0
+
+        def add(s, src, dst, proto, sport, dport, reset=False):
+            nonlocal n
+            n += 1
+            packets.append(ct.Packet(n, e0 + s, src, dst, sport, dport, proto, reset))
+
+        for i in range(0, 120):                                  # DDS from the source pod, quiet 50-68 s
+            if not 50 <= i < 68:
+                add(i + 0.2, "192.0.2.20", "239.255.0.1", "udp", 40000, dds)
+        for i in range(0, 120, 2):
+            add(i + 0.5, "192.0.2.4", "192.0.2.3", "tcp", 51000, 443)
+        retrans = set()
+        for s in (52.0, 52.4, 53.1, 54.0):                        # retransmits while DDS is quiet
+            add(s, "192.0.2.4", "192.0.2.3", "tcp", 51000, 443)
+            retrans.add(n)
+        add(58.0, "192.0.2.3", "192.0.2.4", "tcp", 443, 51000, reset=True)
+
+        folder = job_output_dir(DEMO_JOB) / "tshark"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "timeline.json").write_text(json.dumps(ct.build(packets, retrans), indent=1))
+        (folder / "summary.txt").write_text("Made-up capture summary (dev_nocluster)\n")
+
+        db.add(Job(id=DEMO_JOB, status="done", tools=json.dumps(["tshark"]), requested_by="dev",
+                   finished_at=datetime.utcnow()))
+        lines = [(5, "INFO", "Heartbeat received from device"), (30, "INFO", "Configuration reloaded"),
+                 (49, "WARN", "No samples from source pod for 1s"), (55, "ERROR", "Connection to gateway timed out after 5s"),
+                 (58, "WARN", "Gateway connection reset, reconnecting"), (69, "INFO", "Samples from source pod resumed"),
+                 (100, "INFO", "Heartbeat received from device")]
+        naive = start.replace(tzinfo=None)
+        db.add_all(NormalizedEvent(job_id=DEMO_JOB, timestamp=naive + timedelta(seconds=s), device_id="hub-01",
+                                   source="portrait", source_file="dev-timeline.csv", source_line=i + 1,
+                                   category="General", severity=sev, process="gateway", message=msg)
+                   for i, (s, sev, msg) in enumerate(lines))
+        db.commit()
+        _record(DEMO_JOB, [], {"tool": "tshark", "summary": f"{len(packets)} packets imported, headers only (made up)",
+                               "warnings": [], "artifact_paths": [str(folder / "summary.txt"), str(folder / "timeline.json")]})
+
+
 if __name__ == "__main__":
     from app.main import app
 
     _seed_sample_events()
+    _seed_timeline_demo()
 
     print(f"\nPortrait IQ backend, NO CLUSTER (fake tool pods). Data in {_data}")
     if _own_login:
         print("Sign in with the DEMO_AUTH_USERNAME / DEMO_AUTH_PASSWORD from backend/.env\n")
     else:
         print(f"No login in backend/.env; sign in with {os.environ['DEMO_AUTH_USERNAME']} / {os.environ['DEMO_AUTH_PASSWORD']}\n")
+    print(f"Capture + log timeline demo: /jobs/{DEMO_JOB}/timeline\n")
     uvicorn.run(app, host="127.0.0.1", port=int(os.environ.get("PORT", "8000")), access_log=False)

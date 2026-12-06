@@ -148,3 +148,12 @@ export function RtiOptions({ uid, choices, errors, upload, onFiles, onRemove }: 
     </div>
   );
 }
+
+/** No settings: the export is always the whole database. */
+export function PrometheusTsdbOptions() {
+  return (
+    <div className="plugin-options">
+      <div className="hint">Always copies the whole database, which can be large. The export is not masked.</div>
+    </div>
+  );
+}

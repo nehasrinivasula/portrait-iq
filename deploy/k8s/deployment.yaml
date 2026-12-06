@@ -15,7 +15,10 @@ spec:
   # run `kubectl get storageclass` on the node: there may be none.
   resources:
     requests:
-      storage: 2Gi
+      # Holds every run's artifacts and the export zip being assembled. Sized
+      # for the full Prometheus TSDB export (SCRUM-105), which writes a
+      # multi-GB archive here; old run dirs are cleaned up so it does not fill.
+      storage: 40Gi
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -34,6 +37,10 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: portrait-iq
+        # Distinguishes the backend pods from the web (nginx) pods, which share
+        # the app.kubernetes.io/name so `make undeploy` removes both. The two
+        # Services select on this component so each reaches only its own pods.
+        app.kubernetes.io/component: backend
     spec:
       # Lets the backend start and delete its tool pods (deploy/k8s/tool-rbac.yaml).
       serviceAccountName: portrait-iq
@@ -78,6 +85,36 @@ spec:
             # = true in deploy/lab.mk, for a bench whose owners approved it.
             - name: TSHARK_LIVE_CAPTURE_ENABLED
               value: "__TSHARK_LIVE_CAPTURE__"
+            # Grafana / system-health collector (SCRUM-105). Empty base URL
+            # leaves the tool off; set GRAFANA_BASE_URL in deploy/lab.mk to the
+            # in-cluster Grafana to enable it. The Viewer API token is a secret
+            # file, like the login secrets above.
+            - name: GRAFANA_BASE_URL
+              value: "__GRAFANA_BASE_URL__"
+            - name: GRAFANA_API_TOKEN_FILE
+              value: /run/secrets/portrait-iq/GRAFANA_API_TOKEN
+            # Full Prometheus TSDB export (SCRUM-105). The node path to the
+            # Prometheus data dir (the local-path PVC dir that holds
+            # prometheus-db/); find it with
+            #   kubectl -n <mon-ns> get pv <prometheus-pv> \
+            #     -o jsonpath='{.spec.hostPath.path}'
+            # Empty leaves the tool off. When set, this collector runs a
+            # short-lived ROOT pod with a read-only hostPath onto that dir --
+            # the one privileged tool pod; keep the value accurate.
+            - name: PROMETHEUS_TSDB_HOSTPATH
+              value: "__PROMETHEUS_TSDB_HOSTPATH__"
+            # TSDB viewer (SCRUM-131): off unless TSDB_VIEWER = true in
+            # deploy/lab.mk. When on, viewing an exported prometheus_tsdb archive
+            # launches a short-lived Prometheus + Grafana pod (images imported by
+            # `make viewer-images`) that the backend reverse-proxies to the app.
+            - name: TSDB_VIEWER_ENABLED
+              value: "__TSDB_VIEWER__"
+            # The in-cluster Prometheus, for the snapshot admin API (SCRUM-105).
+            # Needs --web.enable-admin-api on that Prometheus. Empty leaves the
+            # export off (like the hostpath). The export then reads a consistent
+            # snapshot from a NON-root pod -- no privileged pod.
+            - name: PROMETHEUS_TSDB_PROMETHEUS_URL
+              value: "__PROMETHEUS_TSDB_URL__"
             # Kubernetes diagnostics reads these namespaces, read-only: ours and
             # Portrait's (deploy/k8s/tool-rbac.yaml, deploy/k8s-portrait/).
             - name: K8S_DIAGNOSTICS_NAMESPACES

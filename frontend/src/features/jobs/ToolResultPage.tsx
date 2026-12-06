@@ -96,6 +96,9 @@ function ToolResultPage() {
               </li>
             ))}
           </ol>
+          {tool === "tshark" && !failed && (mine as { artifact_paths: string[] }).artifact_paths.some((p) => fileName(p) === "timeline.json") && (
+            <p><Link to={`/jobs/${encodeURIComponent(jobId)}/timeline`}>See the capture next to this run's logs</Link></p>
+          )}
           {failed && (
             <p className="muted">
               Fix the cause above, then run {name} again from <Link to="/run">Run diagnostics</Link>.
@@ -105,6 +108,16 @@ function ToolResultPage() {
         </section>
       ) : job && !error && (
         <p className="muted">{running ? `${name} has not finished yet…` : `${name} produced no result in this run. It may not have been selected, or the run stopped before it started.`}</p>
+      )}
+
+      {tool === "prometheus_tsdb" && mine && !("error" in mine) && (
+        <section aria-labelledby="viewer-head">
+          <h2 id="viewer-head">See the metrics</h2>
+          <p className="muted">Opens the exported data as Grafana graphs, in the app. It runs on the cluster and takes a minute to start.</p>
+          <Link className="btn" to={`/jobs/${encodeURIComponent(jobId)}/results/prometheus_tsdb/viewer`} state={{ autoStart: true }}>
+            View in Grafana
+          </Link>
+        </section>
       )}
 
       {others.length > 0 && (

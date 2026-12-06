@@ -21,6 +21,11 @@ describe("validateChoices / buildOptions", () => {
     } });
   });
 
+  it("sends no options for the Prometheus TSDB export (always the whole database)", () => {
+    const c = defaultChoices();
+    expect(buildOptions(new Set(["prometheus_tsdb"]), c).prometheus_tsdb).toBeUndefined();
+  });
+
   it("requires an uploaded capture for tshark import", () => {
     const c = defaultChoices();
     c.tshark.mode = "import";

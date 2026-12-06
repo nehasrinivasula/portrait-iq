@@ -122,10 +122,22 @@ class PodRunner:
         host_network: bool = False,
         add_capabilities: tuple[str, ...] = (),
         tmp_size_mb: int = 64,
+        run_as_user: int | None = None,
+        fs_group: int | None = None,
+        extra_volumes: tuple[dict, ...] = (),
+        extra_mounts: tuple[dict, ...] = (),
         secret_mount: tuple[str, str] | None = None,
     ) -> None:
         """Start a pod that runs command (usually a long sleep) so the plugin
-        can exec its checks in it. Only /tmp is writable.
+        can exec its checks in it. Only /tmp is writable, unless extra_volumes
+        are given.
+
+        run_as_user and the extra_volumes/extra_mounts exist for the Prometheus
+        TSDB export (SCRUM-105): a root pod with a read-only hostPath onto the
+        node's Prometheus data and a writable mount of the backend's data PVC,
+        so a multi-GB file is written straight to where the backend reads it
+        rather than streamed out over exec. Every other plugin leaves them unset
+        and keeps the locked-down default (non-root, no host access).
 
         secret_mount, when given, is (secret_name, mount_path): that Secret is
         mounted read-only at mount_path, each of its keys appearing as a file.
@@ -135,6 +147,16 @@ class PodRunner:
             "portrait-iq/tool": tool.replace("_", "-"),
             "portrait-iq/job": job_id or "adhoc",
         }
+        security_context: dict = {
+            "allowPrivilegeEscalation": False,
+            "readOnlyRootFilesystem": True,
+            "capabilities": {"drop": ["ALL"], "add": list(add_capabilities)},
+        }
+        if run_as_user is not None:
+            security_context["runAsUser"] = run_as_user
+            security_context["runAsGroup"] = run_as_user
+        volume_mounts = [{"name": "tmp", "mountPath": "/tmp"}, *extra_mounts]
+        volumes = [{"name": "tmp", "emptyDir": {"sizeLimit": f"{tmp_size_mb}Mi"}}, *extra_volumes]
         body = {
             "apiVersion": "v1",
             "kind": "Pod",
@@ -155,16 +177,17 @@ class PodRunner:
                     "command": command,
                     "env": [{"name": "HOME", "value": "/tmp"}],
                     "resources": pod_resources(limits),
-                    "securityContext": {
-                        "allowPrivilegeEscalation": False,
-                        "readOnlyRootFilesystem": True,
-                        "capabilities": {"drop": ["ALL"], "add": list(add_capabilities)},
-                    },
-                    "volumeMounts": [{"name": "tmp", "mountPath": "/tmp"}],
+                    "securityContext": security_context,
+                    "volumeMounts": volume_mounts,
                 }],
-                "volumes": [{"name": "tmp", "emptyDir": {"sizeLimit": f"{tmp_size_mb}Mi"}}],
+                "volumes": volumes,
             },
         }
+        if fs_group is not None:
+            # Pod-level fsGroup makes mounted volumes (the data PVC) group-owned
+            # and group-writable, so a NON-root tool pod can still write the export
+            # archive to the backend-owned volume (SCRUM-105 snapshot export).
+            body["spec"]["securityContext"] = {"fsGroup": fs_group}
         if secret_mount is not None:
             secret_name, mount_path = secret_mount
             # Read-only, and the key is 0444 inside this single-use tool pod.
@@ -181,6 +204,57 @@ class PodRunner:
                 f"could not create the {tool} pod: {_api_message(e)}",
                 safe_reason="Could not start the diagnostic's pod.",
             ) from None
+
+    def create_manifest(self, *, name: str, tool: str, job_id: str | None,
+                        spec: dict, deadline_s: int) -> None:
+        """Create an arbitrary labelled pod from `spec` (containers,
+        initContainers, volumes, securityContext, ...). Unlike create(), which
+        builds a single-container 'sleep + exec' tool pod, this lets a caller
+        compose a multi-container pod -- the TSDB viewer (SCRUM-131) runs
+        Prometheus + Grafana together. The pod still carries the tool labels, so
+        the cleanup prompt, sweep() and `make undeploy` find and remove it, and
+        still gets the hardened pod-level defaults (no service-account token, no
+        service-link env, never restarts, bounded lifetime)."""
+        labels = {
+            **TOOL_LABELS,
+            "portrait-iq/tool": tool.replace("_", "-"),
+            "portrait-iq/job": job_id or "adhoc",
+        }
+        body = {
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {"name": name, "labels": labels},
+            "spec": {
+                "restartPolicy": "Never",
+                "activeDeadlineSeconds": deadline_s,
+                "automountServiceAccountToken": False,
+                "enableServiceLinks": False,
+                "terminationGracePeriodSeconds": 5,
+                "dnsPolicy": "ClusterFirst",
+                **spec,
+            },
+        }
+        try:
+            self.api.create_namespaced_pod(self.namespace, body, _request_timeout=API_TIMEOUT_S)
+        except ApiException as e:
+            raise PluginError(
+                f"could not create the {tool} pod: {_api_message(e)}",
+                safe_reason="Could not start the viewer's pod.",
+            ) from None
+
+    def read_pod_ip(self, name: str) -> str | None:
+        """The pod's own IP (podIP), once assigned -- what another in-cluster pod
+        (the backend) uses to reach a port on this pod. None until scheduled."""
+        try:
+            pod = self.api.read_namespaced_pod(name, self.namespace, _request_timeout=API_TIMEOUT_S)
+        except ApiException as e:
+            if e.status == 404:
+                return None
+            raise PluginError(
+                f"could not read pod {name}: {_api_message(e)}",
+                safe_reason="Could not check on the viewer's pod.",
+            ) from None
+        return getattr(pod.status, "pod_ip", None) or None
 
     def wait_running(self, name: str, timeout_s: int) -> str:
         """Wait for the pod to run, or fail with why it is still pending

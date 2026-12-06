@@ -1,6 +1,6 @@
 import time
 
-from fastapi import Depends, FastAPI, Query, Request, status
+from fastapi import Depends, FastAPI, Query, Request, Response, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -21,7 +21,10 @@ from app.secrets_loader import install_log_redaction
 from app.sources.routes import router as sources_router
 from app.storage.routes import router as logs_router
 from app.tasks.routes import router as tasks_router
+from app.timeline.routes import router as timeline_router
 from app.tasks.service import recover_interrupted_tasks
+from app.downloads import router as downloads_router
+from app.viewer.routes import control_router as tsdb_viewer_router, proxy_router as tsdb_view_proxy_router, clear_cookie as clear_viewer_cookie
 
 # Before anything logs, so every record (including startup) is masked. SCRUM-72.
 install_log_redaction()
@@ -34,6 +37,12 @@ app.include_router(logs_router, prefix="/api/logs")
 app.include_router(tasks_router, prefix="/api/tasks", tags=["tasks"])
 app.include_router(audit_router, prefix="/api/audit", tags=["audit"])
 app.include_router(cleanup_router, prefix="/api/cleanup", tags=["cleanup"])
+app.include_router(timeline_router, prefix="/api", tags=["timeline"])
+# TSDB viewer (SCRUM-131): control API, and the reverse-proxy to the viewer pod's
+# Grafana. Kept on distinct paths (tsdb-viewer vs tsdb-view) so they don't collide.
+app.include_router(downloads_router, prefix="/api/downloads", tags=["downloads"])
+app.include_router(tsdb_viewer_router, prefix="/api/tsdb-viewer", tags=["tsdb-viewer"])
+app.include_router(tsdb_view_proxy_router, prefix="/api/tsdb-view", tags=["tsdb-viewer"])
 
 
 @app.exception_handler(AuthError)
@@ -77,11 +86,12 @@ def login(credentials: LoginRequest, db: Session = Depends(get_db)):
 
 
 @app.post("/api/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
-def logout(leftovers: int = Query(0, ge=0, le=100000), db: Session = Depends(get_db),
+def logout(response: Response, leftovers: int = Query(0, ge=0, le=100000), db: Session = Depends(get_db),
            user: User = Depends(get_current_user)):
     """End this login session on the server. Works on a locked session too:
     signing out must never be refused."""
     end_session(db, user)
+    clear_viewer_cookie(response)   # the Grafana viewer's cookie must not outlive the login
     # "leftovers" is what the sign-out prompt still showed as undecided when the engineer chose to sign out anyway.
     note = f" leftovers_undecided={leftovers}" if leftovers else ""
     log_action(db, user.id, "logout", detail=f"outcome=signed_out{note}", session_id=user.session_id)

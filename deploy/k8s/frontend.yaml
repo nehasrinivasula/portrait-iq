@@ -1,0 +1,73 @@
+# The web front-end: nginx serves the SPA and proxies /api to the backend
+# Service, so the whole app is one origin on the lab NodePort
+# (http://<MiniEdge IP>:__NODE_PORT__). Applied by `make deploy`; removed by
+# `make undeploy` via the shared app.kubernetes.io/name=portrait-iq label.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: portrait-iq-web
+  labels:
+    app.kubernetes.io/name: portrait-iq
+    app.kubernetes.io/component: web
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: portrait-iq
+      app.kubernetes.io/component: web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: portrait-iq
+        app.kubernetes.io/component: web
+    spec:
+      containers:
+        - name: web
+          image: __FRONTEND_IMAGE__
+          imagePullPolicy: Never   # air-gapped: imported by `make frontend-image` + ship
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: "500m"
+              memory: 128Mi
+          readinessProbe:
+            httpGet: {path: /, port: 80}
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /, port: 80}
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          volumeMounts:
+            # The downloads we provide (RTI tools image). Read-only; populated on
+            # the node by `make rti-tools-image`. nginx serves it at /downloads/.
+            - name: downloads
+              mountPath: /srv/downloads
+              readOnly: true
+      volumes:
+        - name: downloads
+          hostPath:
+            path: __RTI_TOOLS_PATH__
+            type: DirectoryOrCreate   # exists even before an image is exported there
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: portrait-iq-web
+  labels:
+    app.kubernetes.io/name: portrait-iq
+    app.kubernetes.io/component: web
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: portrait-iq
+    app.kubernetes.io/component: web
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+      nodePort: __NODE_PORT__

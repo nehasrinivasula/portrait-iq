@@ -136,6 +136,15 @@ deploy() {
         # without this label (e.g. Portrait's own) is never deleted.
         kubectl label namespace "$NAMESPACE" "$MANAGED=portrait-iq-make"
     fi
+    # Migration: the backend Service used to be the NodePort on this port; it is
+    # now ClusterIP behind the nginx web Service, which takes that port. A
+    # lingering NodePort Service still holds the port and makes the web Service's
+    # apply fail ("provided port is already allocated"), so drop it first -- apply
+    # recreates it as ClusterIP. A no-op once migrated or on a fresh cluster.
+    if [ "$(k get svc portrait-iq -o jsonpath='{.spec.type}' 2>/dev/null)" = "NodePort" ]; then
+        echo "== migrating the backend Service off its NodePort (now behind nginx)"
+        k delete svc portrait-iq --ignore-not-found
+    fi
     k apply -f "$HERE/k8s/"
     # Read-only access for Kubernetes diagnostics in Portrait's namespace. Applied
     # with that namespace: kubectl refuses objects for another namespace under -n.
@@ -147,6 +156,16 @@ deploy() {
         k get pvc,pods -l "$LABEL" >&2
         k get events --sort-by=.lastTimestamp | tail -n 15 >&2
         exit 1
+    fi
+    # The nginx web front-end (serves the SPA, proxies /api). Only present once
+    # its image has been shipped; skip quietly if the deployment isn't there yet.
+    if k get deployment portrait-iq-web >/dev/null 2>&1; then
+        if ! k rollout status deployment/portrait-iq-web --timeout=120s; then
+            echo "Web (nginx) pod did not become ready. Events:" >&2
+            k get pods -l app.kubernetes.io/component=web >&2
+            k get events --sort-by=.lastTimestamp | tail -n 15 >&2
+            exit 1
+        fi
     fi
 }
 
