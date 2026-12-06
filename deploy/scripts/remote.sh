@@ -158,9 +158,11 @@ deploy() {
         fi
     else
         echo "== Kubernetes diagnostics is off: removing its access outside $NAMESPACE, if any"
-        kubectl delete clusterrolebinding,clusterrole -l "$LABEL" --ignore-not-found
+        # By name, so nothing else that carries our label is ever removed here.
+        kubectl delete clusterrolebinding/portrait-iq-node-reader clusterrole/portrait-iq-node-reader --ignore-not-found
         if [ -n "${PORTRAIT_NAMESPACE:-}" ]; then
-            kubectl -n "$PORTRAIT_NAMESPACE" delete rolebinding,role -l "$LABEL" --ignore-not-found
+            kubectl -n "$PORTRAIT_NAMESPACE" delete rolebinding/portrait-iq-diagnostics-reader \
+                role/portrait-iq-diagnostics-reader --ignore-not-found
         fi
     fi
     if ! k rollout status deployment/portrait-iq --timeout=180s; then

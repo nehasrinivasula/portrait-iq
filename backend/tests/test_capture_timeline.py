@@ -353,7 +353,9 @@ def test_ipv6_packets_use_the_ipv6_address_columns():
 
 def test_a_capture_cut_at_the_packet_limit_says_so(monkeypatch):
     monkeypatch.setattr(ct, "MAX_PACKETS", 3)
-    rows = "\n".join(row(i, i, tcp=(1, 2)) for i in range(1, 6))
-    packets = ct.parse_fields(rows)
-    assert len(packets) == 3 and ct.build(packets, set())["packets_truncated"] is True
-    assert ct.build(ct.parse_fields(row(1, 0, tcp=(1, 2))), set())["packets_truncated"] is False
+    five = "\n".join(row(i, i, tcp=(1, 2)) for i in range(1, 6))
+    packets, cut = ct.parse_fields_cut(five)
+    assert len(packets) == 3 and cut and ct.build(packets, set(), cut)["packets_truncated"] is True
+    exactly = "\n".join(row(i, i, tcp=(1, 2)) for i in range(1, 4))      # exactly the limit: nothing was left out
+    packets, cut = ct.parse_fields_cut(exactly)
+    assert len(packets) == 3 and not cut and ct.build(packets, set(), cut)["packets_truncated"] is False

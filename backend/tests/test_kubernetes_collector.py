@@ -221,6 +221,7 @@ def test_namespace_setting_is_respected(run, monkeypatch):
 def test_a_run_shows_the_diagnostics_in_results_and_the_export_zip(engine, tmp_path, monkeypatch):
     """The ticket's 'done when': a run produces the diagnostics in the results and in the zip."""
     from app.packaging import service as packaging
+    monkeypatch.setattr(settings, "k8s_diagnostics_enabled", True)
     monkeypatch.setattr(settings, "k8s_diagnostics_namespaces", "")
     monkeypatch.setattr(kd, "get_core_api", lambda: cluster())
     db = sessionmaker(bind=engine)()

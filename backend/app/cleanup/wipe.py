@@ -73,12 +73,15 @@ def pending_removals() -> list[str]:
         return sorted(_left_pods) + sorted(_left_folders) + (["tool pods (cluster not reachable)"] if _pods_unlisted else [])
 
 
-def _remove_pods() -> tuple[set[str], bool]:
-    """Delete every tool pod. Returns the names that would not go and whether the cluster could be read."""
+def _remove_pods(only: set[str] | None = None) -> tuple[set[str], bool]:
+    """Delete tool pods: every one, or only the named ones (a retry, so a pod a new session started in
+    the meantime is left alone). Returns the names that would not go and whether the cluster could be read."""
     left: set[str] = set()
     try:
         runner = k8s.get_pod_runner()
         for pod in runner.list_tool_pods():
+            if only is not None and pod.name not in only:
+                continue
             try:
                 runner.delete(pod.name)
             except Exception:  # noqa: BLE001  one pod must not stop the rest of the wipe
@@ -124,8 +127,16 @@ def retry_leftovers(db: Session) -> bool:
     if busy(db) or _session_active(db):
         return False
     with _left_lock:
-        retry_all_pods = _pods_unlisted or bool(_left_pods)
-    pods_left, listed = _remove_pods() if retry_all_pods else (set(), True)
+        names = set(_left_pods)
+        unlisted = _pods_unlisted
+    # Which pods remain is only unknown when the cluster could not be read last time; otherwise retry
+    # exactly the pods that would not go.
+    if unlisted:
+        pods_left, listed = _remove_pods()
+    elif names:
+        pods_left, listed = _remove_pods(only=names)
+    else:
+        pods_left, listed = set(), True
     with _left_lock:
         folders = list(_left_folders)
     folders_left = {f for f in folders if not _empty(f)}

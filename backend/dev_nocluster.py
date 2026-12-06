@@ -47,6 +47,7 @@ os.environ.setdefault("UPLOAD_DIR", str(_data / "uploads"))
 os.environ.setdefault("STAGING_DIR", str(_data / "staging"))
 # Fake pods: live capture costs nothing here, and device discovery uses it.
 os.environ.setdefault("TSHARK_LIVE_CAPTURE_ENABLED", "true")
+os.environ.setdefault("K8S_DIAGNOSTICS_ENABLED", "true")
 os.environ["SWEEP_TOOL_PODS_ON_STARTUP"] = "false"   # no cluster to sweep
 
 import time  # noqa: E402

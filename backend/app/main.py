@@ -78,7 +78,7 @@ def _audit_failed_login(db: Session) -> None:
                       AuditLogEntry.timestamp >= since)
               .limit(FAILED_LOGIN_AUDIT_PER_HOUR).count())
     if recent < FAILED_LOGIN_AUDIT_PER_HOUR:
-        _audit_failed_login(db)
+        log_action(db, "anonymous", "login", detail="outcome=failed")
 
 
 @app.post("/api/auth/login", response_model=TokenResponse)
@@ -87,7 +87,7 @@ def login(credentials: LoginRequest, db: Session = Depends(get_db)):
     if user is None:
         # Do not include the submitted username or password: either might be
         # sensitive, but the failed authentication attempt is still auditable.
-        log_action(db, "anonymous", "login", detail="outcome=failed")
+        _audit_failed_login(db)
         raise AuthError(
             status.HTTP_401_UNAUTHORIZED,
             "Invalid username or password.",
