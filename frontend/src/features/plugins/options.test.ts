@@ -98,12 +98,16 @@ describe("RTI export guide (SCRUM-123)", () => {
     const { RTI_GUIDE_STEPS } = await import("./RtiExportGuide");
     const text = RTI_GUIDE_STEPS.flatMap((s) => s.items).join("\n");
     expect(text).toMatch(/File ▸ Export Discovery Data/);
-    expect(text).toMatch(/obfuscation option unchecked/);
+    expect(text).toMatch(/asks about obfuscation, select No/);
     expect(text).toMatch(/File ▸ Save/);
     for (const d of [7, 12, 13]) expect(text).toContain(String(d));
     expect(text).toMatch(/\.xml/);
     expect(text).toMatch(/\.ser/);
-    expect(text).not.toMatch(/docker|start-rti-tools|\/home\/developer/i);   // no container setup
+    expect(text).not.toMatch(/docker run|start-rti-tools/i);   // no container setup here
+    // The dialogs browse the container's disk, so files go to the shared folder, not a laptop path.
+    expect(text).toContain("/home/developer/rti-out/discovery-data.xml");
+    expect(text).toContain("/home/developer/rti-out/monitor-session.ser");
+    expect(text).not.toMatch(/Desktop/);
   });
 
   it("generates a ready-made QoS config with domains + WAN ports pre-filled", async () => {
@@ -119,6 +123,28 @@ describe("RTI export guide (SCRUM-123)", () => {
     expect(xml).not.toContain("ROUTER_HOST");              // host was supplied
     // Blank host leaves a clearly-marked placeholder instead.
     expect(buildQosXml("")).toContain("udpv4_wan://ROUTER_HOST:32013");
+  });
+});
+
+describe("RTI guide shared folder", () => {
+  it("starts the container with the folder the export steps save into", async () => {
+    const { RTI_SETUP_STEPS } = await import("./RtiExportGuide");
+    const run = RTI_SETUP_STEPS.flatMap((s) => s.items).find((i) => i.includes("docker run"))!;
+    expect(run).toContain("-v ~/rti-out:/home/developer/rti-out");
+    expect(run).toMatch(/Apple Silicon/);
+  });
+});
+
+describe("RTI guide config hint", () => {
+  it("only tells people to pick the setup path when they are not already on it", async () => {
+    const { RTI_GUIDE_STEPS, guideText } = await import("./RtiExportGuide");
+    const items = RTI_GUIDE_STEPS.flatMap((s) => s.items).filter((i) => /RTI config/.test(i));
+    expect(items.length).toBe(2);
+    for (const i of items) {
+      expect(guideText(i, false)).toMatch(/I don't have the RTI tools yet/);
+      expect(guideText(i, true)).not.toMatch(/I don't have the RTI tools yet/);
+      expect(guideText(i, true)).toMatch(/step 2 above/);
+    }
   });
 });
 

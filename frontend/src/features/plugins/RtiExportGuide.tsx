@@ -104,7 +104,7 @@ export const RTI_SETUP_STEPS: GuideStep[] = [
       "Download the RTI tools image below. It is large (~10 GB), so download it once and keep it. It already includes RTI Admin Console, RTI Monitor and the secure-DDS files, so there is nothing else to install.",
       "On your laptop, install a container runtime (Docker Desktop or Podman) and a VNC viewer.",
       "Load the image with `docker load -i rti-tools.tar`.",
-      "Start it with `docker run -d --name rtitools-gui -p 127.0.0.1:5901:5901 axone-umf-rtitools:router-certs`. It starts a VNC desktop with the tools inside.",
+      "Start it with `docker run -d --name rtitools-gui -p 127.0.0.1:5901:5901 -v ~/rti-out:/home/developer/rti-out axone-umf-rtitools:router-certs`. It starts a VNC desktop with the tools inside, and shares the `rti-out` folder in your home folder with it, which is where you will save the two export files. On Windows, replace `~/rti-out` with the full path of a folder you made, for example `C:\\Users\\you\\rti-out`. On an Apple Silicon Mac, Docker prints a warning that the image's platform (linux/amd64) does not match the host. The tools run under emulation, so you can ignore it.",
       "Connect your VNC viewer to `localhost:5901`. RTI Admin Console and RTI Monitor open there.",
     ],
   },
@@ -118,6 +118,16 @@ export const RTI_SETUP_STEPS: GuideStep[] = [
   },
 ];
 
+// Where the export steps send someone who has no peers set. Only meaningful on the
+// default path; once they are on the setup path the config is step 2 of the same list.
+const CONFIG_HINT = " (choose “I don't have the RTI tools yet” above to get it)";
+const CONFIG_HINT_IN_SETUP = " (step 2 above)";
+
+/** An export step's text for the path the user is on: someone already following the
+ * setup steps must not be told to choose the setup option they are on. */
+export const guideText = (item: string, needsTools: boolean) =>
+  needsTools ? item.replace(CONFIG_HINT, CONFIG_HINT_IN_SETUP) : item;
+
 export const RTI_GUIDE_STEPS: GuideStep[] = [
   {
     title: "Export the Admin Console file (.xml)",
@@ -127,10 +137,10 @@ export const RTI_GUIDE_STEPS: GuideStep[] = [
     ],
     items: [
       "Open RTI Admin Console (in the tools' desktop).",
-      "Check that Domain 7, Domain 12 and Domain 13 are listed in the DDS Logical View on the left. If one is missing, the discovery peers aren't set. Load the RTI config (choose “I don't have the RTI tools yet” above to get it) and reconnect. Without the peers, the tools cannot see the system.",
+      `Check that Domain 7, Domain 12 and Domain 13 are listed in the DDS Logical View on the left. If one is missing, the discovery peers aren't set. Load the RTI config${CONFIG_HINT} and reconnect. Without the peers, the tools cannot see the system.`,
       "Wait about a minute, until topics such as umfreg appear under Domain 12.",
-      "Choose File ▸ Export Discovery Data. Leave every obfuscation option unchecked.",
-      "On the Choose File page, enter where to save it, for example `discovery-data.xml` on your Desktop, then click Finish.",
+      "Choose File ▸ Export Discovery Data. Where it asks about obfuscation, select No.",
+      "On the Choose File page, enter `/home/developer/rti-out/discovery-data.xml`, then click Finish. The file appears in the `rti-out` folder on your laptop.",
     ],
   },
   {
@@ -142,15 +152,15 @@ export const RTI_GUIDE_STEPS: GuideStep[] = [
     ],
     items: [
       "Open RTI Monitor (in the tools' desktop).",
-      "At “Join DDS Domain”, enter 12 and click OK. Then use Domain ▸ Join Domain for 13, and again for 7. If joining a domain finds nothing, its peer isn't set. Load the RTI config (choose “I don't have the RTI tools yet” above to get it).",
+      `At “Join DDS Domain”, enter 12 and click OK. Then use Domain ▸ Join Domain for 13, and again for 7. If joining a domain finds nothing, its peer isn't set. Load the RTI config${CONFIG_HINT}.`,
       "Wait about a minute, until Domains: 3 shows in the bar at the bottom.",
-      "Choose File ▸ Save and save it, for example as `monitor-session.ser` on your Desktop.",
+      "Choose File ▸ Save and save it as `/home/developer/rti-out/monitor-session.ser`. It appears in the same `rti-out` folder on your laptop.",
     ],
   },
   {
     title: "Upload the files here",
     items: [
-      "Under “Upload RTI files” below, choose the .xml and the .ser. You can pick them together or one at a time.",
+      "Under “Upload RTI files” below, choose the .xml and the .ser from your `rti-out` folder. You can pick them together or one at a time. If you started the tools without the `-v` option, copy each file out of the container first, with `docker cp rtitools-gui:/home/developer/rti-out/discovery-data.xml .` (and the same for the .ser).",
       "We check which file is which. If one isn't the right kind of file, we tell you what to export instead.",
     ],
   },
@@ -295,7 +305,7 @@ export default function RtiExportGuide() {
         <ol className="guide-do">
           {step.items.map((item, i) => (
             <li key={item}>
-              <Rich text={item} />
+              <Rich text={guideText(item, needsTools)} />
               {step.shots?.filter((sh) => sh.item === i).map((sh) => <Shot key={sh.file} {...sh} />)}
             </li>
           ))}
