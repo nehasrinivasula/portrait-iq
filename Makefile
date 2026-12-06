@@ -37,6 +37,10 @@ PROMETHEUS_TSDB_HOSTPATH ?=#  node path to the Prometheus data dir for the TSDB 
 TSDB_VIEWER ?= false#  true to enable viewing an exported TSDB in Grafana (SCRUM-131); needs `make tool-images`
 RTI ?= false
 RTI_IMAGE ?= docker-axone-all/axone-umf-rtitools:branch-latest
+# The web pod serves downloads from this node hostPath; `make rti-tools-image`
+# exports the RTI tools image here so FEs can pull it from /downloads (SCRUM-123).
+RTI_TOOLS_PATH ?= /opt/portrait-iq-tools
+CTR_EXPORT     ?= k3s ctr -n k8s.io images export   # node runtime's "export <file> <ref>"; the images the cluster runs live in the k8s.io namespace
 # The -WithWAN QoS carries the umfwan_server_* profiles the collector drives
 # over Real-Time WAN. Empty would fall back to the image's default QoS.
 RTI_QOS_FILE ?= /opt/axone-tools/qos/MDH-tools-RTIAdminConsole-WithWAN.xml
@@ -73,6 +77,7 @@ REMOTE        := $(SSH) -t $(NODE) $(REMOTE_SUDO) sh $(REMOTE_DIR)/remote.sh
 require = $(if $(strip $($(1))),,$(error $(1) is not set. Add it to deploy/lab.mk (see deploy/lab.mk.example) or pass $(1)=...))
 
 .DEFAULT_GOAL := help
+.PHONY: rti-tools-image
 .PHONY: help setup test dev dev-nocluster image image-save image-load secrets deploy pod-check \
         status logs api-check undeploy clean-images clean render bundle ship tool-images viewer-images frontend-image
 
@@ -182,6 +187,25 @@ ship:  ## Build and save the backend + web images, then copy and import them on 
 	@$(MAKE) --no-print-directory image-load
 	@echo "Images $$(cat $(BUILD_DIR)/image.ref) + $$(cat $(BUILD_DIR)/frontend-image.ref) are on the node. Run make deploy to use them."
 
+# Export GE's RTI tools image (~10 GB) onto the node's downloads dir, so the web
+# pod serves it at /downloads/rti-tools.tar (behind a login ticket) for field
+# engineers (SCRUM-123). The image must already be in the node's container runtime
+# under RTI_IMAGE's exact ref (check with `k3s ctr -n k8s.io images ls`); re-run
+# when it changes.
+#
+# The export goes to a private temp file and is only renamed onto rti-tools.tar
+# once it is complete and the tar reads end to end, so a download never sees a
+# half-written file and a failed run leaves the previous good image in place.
+# nginx serves only the exact name rti-tools.tar, never the temp file.
+#
+# The remote command is wrapped in single quotes so it survives SSH re-parsing as
+# one `sh -c` argument -- otherwise `sudo -i sh -c "a && b"` splits and only `a` runs.
+# To check the result afterwards: `ls -l $(RTI_TOOLS_PATH)/rti-tools.tar` on the node
+# (size ~10 GB) and `tar -tf` it; the web pod's /downloads link needs a signed-in ticket.
+rti-tools-image:
+	$(call require,RTI_IMAGE)
+	$(SSH) -t $(NODE) $(REMOTE_SUDO) sh -c "'set -e; D=$(RTI_TOOLS_PATH); T=\$$D/.rti-tools.tar.part; mkdir -p \$$D; rm -f \$$T; trap \"rm -f \$$T\" EXIT; echo exporting $(RTI_IMAGE), large, please wait...; $(CTR_EXPORT) \$$T $(RTI_IMAGE); test -s \$$T; echo verifying the archive...; tar -tf \$$T >/dev/null; mv -f \$$T \$$D/rti-tools.tar; trap - EXIT; ls -lh \$$D/rti-tools.tar'"
+
 # --- Lab ------------------------------------------------------------------
 
 # render: fill in the manifests and write config.env locally (no SSH).
@@ -194,7 +218,7 @@ render:
 	@image=$$(cat $(BUILD_DIR)/image.ref 2>/dev/null || echo "$(IMAGE_NAME):unbuilt"); \
 	fimage=$$(cat $(BUILD_DIR)/frontend-image.ref 2>/dev/null || echo "$(FRONTEND_IMAGE_NAME):unbuilt"); \
 	for f in deploy/k8s/*.yaml; do \
-		sed -e "s|__IMAGE__|$$image|" -e "s|__FRONTEND_IMAGE__|$$fimage|" -e "s|__LOG_EXPORT_URL__|$(LOG_EXPORT_URL)|" \
+		sed -e "s|__IMAGE__|$$image|" -e "s|__FRONTEND_IMAGE__|$$fimage|" -e "s|__RTI_TOOLS_PATH__|$(RTI_TOOLS_PATH)|" -e "s|__LOG_EXPORT_URL__|$(LOG_EXPORT_URL)|" \
 		    -e "s|__NODE_PORT__|$(NODE_PORT)|" -e "s|__NAMESPACE__|$(NAMESPACE)|" \
 		    -e "s|__TSHARK_LIVE_CAPTURE__|$(TSHARK_LIVE_CAPTURE)|" \
 		    -e "s|__TSDB_VIEWER__|$(TSDB_VIEWER)|" \
