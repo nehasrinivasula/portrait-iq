@@ -138,6 +138,17 @@ describe("RTI export guide (SCRUM-123)", () => {
   });
 });
 
+describe("RTI guide Monitor launch", () => {
+  it("tells people how to start Monitor, since the desktop has no icon for it", async () => {
+    const { RTI_GUIDE_STEPS, RTI_SETUP_STEPS } = await import("./RtiExportGuide");
+    const monitor = RTI_GUIDE_STEPS.find((s) => /Monitor/.test(s.title))!.items.join("\n");
+    expect(monitor).toContain("docker exec -d -e DISPLAY=:1 rtitools-gui /opt/rti_connext_dds/bin/geRunRTICommand.sh rtimonitor");
+    expect(monitor).not.toMatch(/in the tools' desktop/);
+    const setup = RTI_SETUP_STEPS.flatMap((s) => s.items).join("\n");
+    expect(setup).not.toMatch(/Admin Console and RTI Monitor open there/);
+  });
+});
+
 describe("RTI guide shared folder", () => {
   it("starts the container with the folder the export steps save into", async () => {
     const { RTI_SETUP_STEPS } = await import("./RtiExportGuide");
