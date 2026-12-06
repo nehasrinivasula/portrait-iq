@@ -118,6 +118,16 @@ export const RTI_SETUP_STEPS: GuideStep[] = [
   },
 ];
 
+// Where the export steps send someone who has no peers set. Only meaningful on the
+// default path; once they are on the setup path the config is step 2 of the same list.
+const CONFIG_HINT = " (choose “I don't have the RTI tools yet” above to get it)";
+const CONFIG_HINT_IN_SETUP = " (step 2 above)";
+
+/** An export step's text for the path the user is on: someone already following the
+ * setup steps must not be told to choose the setup option they are on. */
+export const guideText = (item: string, needsTools: boolean) =>
+  needsTools ? item.replace(CONFIG_HINT, CONFIG_HINT_IN_SETUP) : item;
+
 export const RTI_GUIDE_STEPS: GuideStep[] = [
   {
     title: "Export the Admin Console file (.xml)",
@@ -127,7 +137,7 @@ export const RTI_GUIDE_STEPS: GuideStep[] = [
     ],
     items: [
       "Open RTI Admin Console (in the tools' desktop).",
-      "Check that Domain 7, Domain 12 and Domain 13 are listed in the DDS Logical View on the left. If one is missing, the discovery peers aren't set. Load the RTI config (choose “I don't have the RTI tools yet” above to get it) and reconnect. Without the peers, the tools cannot see the system.",
+      `Check that Domain 7, Domain 12 and Domain 13 are listed in the DDS Logical View on the left. If one is missing, the discovery peers aren't set. Load the RTI config${CONFIG_HINT} and reconnect. Without the peers, the tools cannot see the system.`,
       "Wait about a minute, until topics such as umfreg appear under Domain 12.",
       "Choose File ▸ Export Discovery Data. Leave every obfuscation option unchecked.",
       "On the Choose File page, enter where to save it, for example `discovery-data.xml` on your Desktop, then click Finish.",
@@ -142,7 +152,7 @@ export const RTI_GUIDE_STEPS: GuideStep[] = [
     ],
     items: [
       "Open RTI Monitor (in the tools' desktop).",
-      "At “Join DDS Domain”, enter 12 and click OK. Then use Domain ▸ Join Domain for 13, and again for 7. If joining a domain finds nothing, its peer isn't set. Load the RTI config (choose “I don't have the RTI tools yet” above to get it).",
+      `At “Join DDS Domain”, enter 12 and click OK. Then use Domain ▸ Join Domain for 13, and again for 7. If joining a domain finds nothing, its peer isn't set. Load the RTI config${CONFIG_HINT}.`,
       "Wait about a minute, until Domains: 3 shows in the bar at the bottom.",
       "Choose File ▸ Save and save it, for example as `monitor-session.ser` on your Desktop.",
     ],
@@ -295,7 +305,7 @@ export default function RtiExportGuide() {
         <ol className="guide-do">
           {step.items.map((item, i) => (
             <li key={item}>
-              <Rich text={item} />
+              <Rich text={guideText(item, needsTools)} />
               {step.shots?.filter((sh) => sh.item === i).map((sh) => <Shot key={sh.file} {...sh} />)}
             </li>
           ))}

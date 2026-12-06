@@ -122,6 +122,19 @@ describe("RTI export guide (SCRUM-123)", () => {
   });
 });
 
+describe("RTI guide config hint", () => {
+  it("only tells people to pick the setup path when they are not already on it", async () => {
+    const { RTI_GUIDE_STEPS, guideText } = await import("./RtiExportGuide");
+    const items = RTI_GUIDE_STEPS.flatMap((s) => s.items).filter((i) => /RTI config/.test(i));
+    expect(items.length).toBe(2);
+    for (const i of items) {
+      expect(guideText(i, false)).toMatch(/I don't have the RTI tools yet/);
+      expect(guideText(i, true)).not.toMatch(/I don't have the RTI tools yet/);
+      expect(guideText(i, true)).toMatch(/step 2 above/);
+    }
+  });
+});
+
 describe("RTI tools image link", () => {
   afterEach(() => vi.unstubAllGlobals());
   const reply = (status: number, body: unknown, type = "application/json") =>
