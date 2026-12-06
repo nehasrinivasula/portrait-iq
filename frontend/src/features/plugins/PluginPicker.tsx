@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import * as Checkbox from "@radix-ui/react-checkbox";
 import * as Label from "@radix-ui/react-label";
+import { useSearchParams } from "react-router-dom";
 import { ApiError } from "../../api";
 import type { TaskProgress } from "../tasks/tasksApi";
 import { acquireCmsForJob, acquireForJob, listSources, type AcquisitionResult } from "../logs/logsApi";
@@ -39,6 +40,7 @@ export default function PluginPicker({ onStarted, locked }: {
   locked: boolean;
 }) {
   const uid = useId();
+  const [params] = useSearchParams();
   const [plugins, setPlugins] = useState<Plugin[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [skipped, setSkipped] = useState<Record<string, string>>({});
@@ -91,7 +93,13 @@ export default function PluginPicker({ onStarted, locked }: {
       }));
     }).catch((e) => setConfigError(messageFor(e)));
     listPlugins()
-      .then((r) => { setPlugins(r.plugins.filter((p) => !HIDDEN.has(p.name))); setSkipped(r.load_errors); })
+      .then((r) => {
+        const offered = r.plugins.filter((p) => !HIDDEN.has(p.name));
+        setPlugins(offered); setSkipped(r.load_errors);
+        // Deep link from Home (/run?tool=netshoot): preselect that tool if this form offers it.
+        const linked = params.get("tool");
+        if (linked && offered.some((p) => p.name === linked && p.enabled)) setSelected(new Set([linked]));
+      })
       .catch((e) => setLoadError(messageFor(e)));
     listSources()
       .then((s) => {
