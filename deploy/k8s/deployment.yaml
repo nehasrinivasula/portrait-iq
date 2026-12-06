@@ -180,8 +180,17 @@ spec:
               drop: ["ALL"]
           readinessProbe:
             httpGet: {path: /health, port: 8000}
-            initialDelaySeconds: 5
-            periodSeconds: 10
+            # Poll fast so that, once the new backend is up, readiness notices
+            # within ~2s rather than ~10s. This only shortens the readiness-
+            # polling part of a redeploy gap: under strategy Recreate there is
+            # still no backend (502s through nginx) until the new pod has
+            # started from its already-imported local image and first passed
+            # this probe -- it is not a promise of ~2s total recovery. Tolerate a few slow checks
+            # so a busy worker doesn't flap out of the Service into 502s.
+            initialDelaySeconds: 2
+            periodSeconds: 2
+            timeoutSeconds: 3
+            failureThreshold: 6
           livenessProbe:
             httpGet: {path: /health, port: 8000}
             initialDelaySeconds: 20
