@@ -1,0 +1,141 @@
+"""Building a CMS snap writes to a live GE service: it is off by default, capped, audited and followed to the end."""
+from datetime import datetime, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import sessionmaker
+
+from app.auth import User, get_current_user
+from app.config import settings
+from app.db import get_db
+from app.main import app
+from app.models import AuditLogEntry
+from app.sources.base import SourceError
+
+
+class FakeCms:
+    """Stands in for CmsClient: records what it was asked to build."""
+    generated: list[tuple[datetime, datetime]] = []
+    earliest_value: datetime | None = datetime(2026, 9, 28, 17, 28, 19)
+    fail_generate: str | None = None
+
+    def __init__(self, base_url, *, timeout=60, transport=None):
+        self.base_url = base_url
+
+    def list_snaps(self):
+        return ["old.zip"]
+
+    def earliest(self):
+        return self.earliest_value
+
+    def generate(self, start, end):
+        if self.fail_generate:
+            raise SourceError(self.fail_generate)
+        self.generated.append((start, end))
+        return "SerialUnknown_x_x_x_22-37-54.zip"
+
+    def wait_for(self, name, *, timeout_s, poll_s=5, sleep=None, on_wait=None):
+        if on_wait:
+            on_wait(5)
+
+
+@pytest.fixture
+def client(engine, staging, monkeypatch):
+    Session = sessionmaker(bind=engine)
+
+    def _db():
+        session = Session()
+        try:
+            yield session
+        finally:
+            session.close()
+
+    FakeCms.generated, FakeCms.fail_generate = [], None
+    monkeypatch.setattr("app.sources.routes.CmsClient", FakeCms)
+    monkeypatch.setattr("app.sources.cms_client.CmsClient", FakeCms)
+    monkeypatch.setattr(settings, "cms_base_url", "http://cms")
+    monkeypatch.setattr(settings, "cms_generate_enabled", True)
+    monkeypatch.setattr(settings, "cms_generate_max_window_minutes", 30)
+    app.dependency_overrides[get_db] = _db
+    app.dependency_overrides[get_current_user] = lambda: User("tester", "Tester", "test-session")
+    monkeypatch.setattr("app.auth.is_locked", lambda *_: False)
+    yield TestClient(app)
+    app.dependency_overrides.clear()
+
+
+def _window(minutes=5, ago_minutes=60):
+    end = datetime.utcnow().replace(microsecond=0) - timedelta(minutes=ago_minutes)
+    return {"since": (end - timedelta(minutes=minutes)).isoformat(), "until": end.isoformat()}
+
+
+def test_status_reports_a_reachable_cms(client):
+    body = client.get("/api/sources/cms/status").json()
+    assert body["configured"] and body["generate_enabled"] and body["reachable"]
+    assert body["snaps"] == ["old.zip"] and body["earliest"].startswith("2026-09-28")
+    assert body["max_window_minutes"] == 30
+
+
+def test_status_when_not_configured_does_not_call_the_cms(client, monkeypatch):
+    monkeypatch.setattr(settings, "cms_base_url", None)
+    body = client.get("/api/sources/cms/status").json()
+    assert body["configured"] is False and body["reachable"] is None
+
+
+def test_status_reports_a_cms_that_cannot_be_reached(client, monkeypatch):
+    def boom(self): raise SourceError("The CMS snap list could not be read (ConnectError).")
+    monkeypatch.setattr(FakeCms, "list_snaps", boom)
+    body = client.get("/api/sources/cms/status").json()
+    assert body["reachable"] is False and "could not be read" in body["problem"]
+
+
+def test_generate_is_off_unless_enabled(client, monkeypatch):
+    monkeypatch.setattr(settings, "cms_generate_enabled", False)
+    r = client.post("/api/sources/cms/generate", json=_window())
+    assert r.status_code == 409 and "CMS_GENERATE_ENABLED" in r.json()["detail"]
+    assert FakeCms.generated == []
+
+
+def test_generate_needs_the_cms_to_be_set_up(client, monkeypatch):
+    monkeypatch.setattr(settings, "cms_base_url", None)
+    assert client.post("/api/sources/cms/generate", json=_window()).status_code == 409
+
+
+def test_generate_builds_waits_and_audits(client, engine):
+    r = client.post("/api/sources/cms/generate", json=_window())
+    assert r.status_code == 202, r.text
+    task = r.json()
+    assert task["kind"] == "cms_generate" and task["status"] == "done"
+    assert task["result"]["filename"] == "SerialUnknown_x_x_x_22-37-54.zip"
+    assert len(FakeCms.generated) == 1
+    start, end = FakeCms.generated[0]
+    assert end - start == timedelta(minutes=5)
+    actions = [a.action for a in sessionmaker(bind=engine)().query(AuditLogEntry).all()]
+    assert "cms_snap_generate_request" in actions and "cms_snap_generated" in actions
+
+
+def test_generate_sends_utc_for_a_zoned_time(client):
+    end = datetime.utcnow().replace(microsecond=0) - timedelta(hours=2)
+    r = client.post("/api/sources/cms/generate", json={
+        "since": (end - timedelta(minutes=5)).isoformat() + "+02:00", "until": end.isoformat() + "+02:00"})
+    assert r.status_code == 202, r.text
+    start, finish = FakeCms.generated[0]
+    assert finish == end - timedelta(hours=2)        # 02:00 ahead of UTC becomes two hours earlier
+
+
+@pytest.mark.parametrize("make, detail", [
+    (lambda w: {"since": w["until"], "until": w["since"]}, "after the start"),
+    (lambda w: _window(minutes=31), "at most 30 minutes"),
+    (lambda w: {"since": (datetime.utcnow() + timedelta(hours=1)).isoformat(),
+                "until": (datetime.utcnow() + timedelta(hours=1, minutes=5)).isoformat()}, "future"),
+    (lambda w: {"since": "2026-01-01T00:00:00", "until": "2026-01-01T00:05:00"}, "no logs before"),
+])
+def test_generate_rejects_a_bad_window_without_calling_the_cms(client, make, detail):
+    r = client.post("/api/sources/cms/generate", json=make(_window()))
+    assert r.status_code == 422 and detail in r.json()["detail"], r.text
+    assert FakeCms.generated == []
+
+
+def test_a_cms_refusal_fails_the_task_with_its_message(client):
+    FakeCms.fail_generate = "The CMS did not accept the snap request (HTTPStatusError)."
+    task = client.post("/api/sources/cms/generate", json=_window()).json()
+    assert task["status"] == "failed" and "did not accept" in task["error"]

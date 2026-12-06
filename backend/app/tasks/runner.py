@@ -51,7 +51,8 @@ class Progress:
 
 def handlers() -> dict[str, Handler]:
     from app.tasks import handlers as h
-    return {"acquire": h.run_acquire, "privacy_scan": h.run_privacy_scan, "noop": h.run_noop}
+    return {"acquire": h.run_acquire, "privacy_scan": h.run_privacy_scan,
+            "cms_generate": h.run_cms_generate, "noop": h.run_noop}
 
 
 def safe_message(exc: BaseException) -> str:

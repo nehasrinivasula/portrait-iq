@@ -10,10 +10,12 @@ HTTP surface for log acquisition (SCRUM-43). Mounted at /api/sources.
 """
 import shutil
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.audit import log_action
@@ -30,6 +32,7 @@ from app.sources import registry
 from app.tasks.routes import TaskOut, task_out
 from app.validation import ValidationFailure, validate_upload_name
 from app.sources.base import ALLOWED_SUFFIXES, LogSource, SourceError
+from app.sources.cms_client import CmsClient
 from app.sources.devices import add_manual, display_name, list_known
 from app.sources.service import (
     WindowError, AcquisitionResult, clamp_to_source, is_already_acquired, plan_new_windows,
@@ -218,6 +221,75 @@ def acquire_cms_logs(
             "cms_event_category": category,
         },
     )
+
+
+class CmsStatusOut(BaseModel):
+    configured: bool                    # CMS_BASE_URL is set
+    generate_enabled: bool              # CMS_GENERATE_ENABLED: building new snaps on the CMS is allowed
+    max_window_minutes: int
+    reachable: Optional[bool] = None    # None when not configured
+    earliest: Optional[datetime] = None
+    snaps: list[str] = []
+    problem: Optional[str] = None
+
+
+class CmsGenerateRequest(BaseModel):
+    since: datetime
+    until: datetime
+
+
+def _utc_naive(dt: datetime) -> datetime:
+    """The CMS takes times with no zone; Axone's are UTC, so send UTC."""
+    return dt.astimezone(timezone.utc).replace(tzinfo=None) if dt.tzinfo else dt
+
+
+@router.get("/cms/status", response_model=CmsStatusOut)
+def cms_status(user: User = Depends(get_active_user)):
+    """What the CMS snap API looks like from here: set up, reachable, its earliest log date and existing snaps.
+    Read-only; it never asks the CMS to build anything."""
+    out = CmsStatusOut(configured=bool(settings.cms_base_url), generate_enabled=settings.cms_generate_enabled,
+                       max_window_minutes=settings.cms_generate_max_window_minutes)
+    if not settings.cms_base_url:
+        return out
+    client = CmsClient(settings.cms_base_url, timeout=10)
+    try:
+        out.snaps = client.list_snaps()
+        out.reachable = True
+        try:
+            out.earliest = client.earliest()
+        except SourceError:
+            out.earliest = None             # the list worked; the date is only a hint for the window picker
+    except SourceError as e:
+        out.reachable, out.problem = False, str(e)
+    return out
+
+
+@router.post("/cms/generate", response_model=TaskOut, status_code=202)
+def generate_cms_snap(req: CmsGenerateRequest, db: Session = Depends(get_db), user: User = Depends(get_active_user)):
+    """Ask the CMS to build a log snap for a window (a background task), then wait for it to appear. This writes
+    to a live GE service, so it is off unless CMS_GENERATE_ENABLED is set, and the window is capped."""
+    if not settings.cms_base_url:
+        raise HTTPException(409, "The CMS is not set up. Set CMS_BASE_URL first.")
+    if not settings.cms_generate_enabled:
+        raise HTTPException(409, "Building CMS snaps is not turned on. It needs approval, then CMS_GENERATE_ENABLED.")
+    since, until = _utc_naive(req.since), _utc_naive(req.until)
+    if until <= since:
+        raise HTTPException(422, "The end time must be after the start time.")
+    limit = settings.cms_generate_max_window_minutes
+    if (until - since).total_seconds() > limit * 60:
+        raise HTTPException(422, f"Choose a window of at most {limit} minutes; longer snaps get very large.")
+    if until > datetime.utcnow():
+        raise HTTPException(422, "The end time is in the future.")
+    try:
+        earliest = CmsClient(settings.cms_base_url, timeout=10).earliest()
+    except SourceError as e:
+        raise HTTPException(502, str(e))
+    if earliest is not None and since < earliest:
+        raise HTTPException(422, f"The CMS has no logs before {earliest:%Y-%m-%d %H:%M} (UTC).")
+    task, created = tasks.create_task(
+        db, kind="cms_generate", actor=user.id, session_id=user.session_id, scope="cms",
+        params={"since": since.isoformat(), "until": until.isoformat()}, reuse_active=True)
+    return task_out(tasks.submit(db, task) if created else task)
 
 
 @router.post("/{source_id}/acquire", response_model=TaskOut, status_code=202)

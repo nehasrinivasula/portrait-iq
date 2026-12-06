@@ -303,7 +303,7 @@ class BackgroundTask(Base):
     The request creates the row and returns its id at once; a separate worker process does the work and
     updates progress here, and the UI polls GET /api/tasks/{id}. A task that was queued or running when the
     backend stopped is marked interrupted at the next start (app/tasks/service.py).
-    kind: acquire | privacy_scan | noop.   status: queued | running | done | failed | interrupted."""
+    kind: acquire | privacy_scan | cms_generate | noop.   status: queued | running | done | failed | interrupted."""
     __tablename__ = "background_tasks"
 
     id = Column(String, primary_key=True, default=lambda: uuid.uuid4().hex[:12])

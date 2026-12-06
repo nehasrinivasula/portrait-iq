@@ -893,7 +893,7 @@ def test_a_cms_snap_is_in_the_zip_but_reported_as_not_scanned(env, tmp_path, mon
     zf, report = _unassigned_report(client)
     assert "system/cms_logs/snap-1.tar" in zf.namelist()
     snap = next(f for f in report["system"]["files"] if f["file"] == "snap-1.tar")
-    assert snap["included"] and not snap["scanned"] and "tar" in snap["not_scanned_reason"]
+    assert snap["included"] and not snap["scanned"] and "zip" in snap["not_scanned_reason"]
     assert report["system"]["complete"] is False
     assert any("snap-1.tar" in w and "could not be scanned" in w for w in s["warnings"])
 

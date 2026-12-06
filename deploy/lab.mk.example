@@ -92,3 +92,12 @@ NODE_PORT            = 30080
 
 # Absolute path to a folder outside the repo, e.g. $(HOME)/portrait-iq-secrets
 SECRETS_DIR          =
+
+# CMS log snaps (SCRUM-112 follow-up): CMS is the axone-compute-management service in the
+# compute namespace (port 80, no login seen on the lab). With the URL set, an export can
+# download the newest existing snap (a zip; it cannot be masked). Use the DNS name, not the
+# ClusterIP, which changes when the service is recreated.
+# CMS_BASE_URL = http://axone-compute-management.compute.svc.cluster.local
+# true lets the app ask the CMS to BUILD a snap for a window: that writes a file on a live
+# GE service (a 5-minute snap was ~63 MB), so get approval first. Default: false.
+# CMS_GENERATE = true

@@ -3,7 +3,7 @@ import { ApiError } from "../../api";
 import { useAuth } from "../../auth/AuthContext";
 import { useNotify } from "../../ui/Notifications";
 import { getJob, getResults, isFinished, type Job, type ToolResult } from "../plugins/api";
-import type { AcquisitionResult } from "../logs/logsApi";
+import type { AcquisitionResult, CmsSnapResult } from "../logs/logsApi";
 import type { ConnectionSettings } from "../connect/connectionApi";
 import { progressText, type TaskProgress } from "../tasks/tasksApi";
 import { activeJobStore, resumeJobId } from "./jobStorage";
@@ -15,9 +15,16 @@ export type LogPull =
   | { state: "done"; newFiles: number; events: number; skipped: number; sources: number }
   | { state: "error"; message: string };
 
+/** The CMS log snap asked for with the run, if any. It is built on the CMS; an unmasked export includes it. */
+export type CmsSnap =
+  | { state: "running"; progress?: string }
+  | { state: "done"; filename: string }
+  | { state: "error"; message: string };
+
 interface JobsState {
   /** The system-log pull started with the run, if any. */
   logPull: LogPull | null;
+  cmsSnap: CmsSnap | null;
   job: Job | null;
   results: ToolResult[] | null;
   /** True briefly after sign-in while a saved run is being restored. */
@@ -25,7 +32,11 @@ interface JobsState {
   /** True while polling is failing; the run itself is unaffected (S-2). */
   lost: boolean;
   /** Watch a run; pullLogs, when given, starts the log pull for it right away. */
-  track: (job: Job, pullLogs?: (onProgress: TaskProgress) => Promise<AcquisitionResult | AcquisitionResult[]>) => void;
+  track: (
+    job: Job,
+    pullLogs?: (onProgress: TaskProgress) => Promise<AcquisitionResult | AcquisitionResult[]>,
+    buildSnap?: (onProgress: TaskProgress) => Promise<CmsSnapResult>,
+  ) => void;
   clear: () => void;
   /** The Run page's target IP, kept here so it survives leaving the page.
    * Memory only, never browser storage, and forgotten on sign-out. */
@@ -53,13 +64,32 @@ export function JobsProvider({ children }: { children: ReactNode }) {
   const [restoring, setRestoring] = useState(false);
   const [lost, setLost] = useState(false);
   const [logPull, setLogPull] = useState<LogPull | null>(null);
+  const [cmsSnap, setCmsSnap] = useState<CmsSnap | null>(null);
   const [targetIp, setTargetIp] = useState("");
   const [connectionSettings, setConnectionSettings] = useState<ConnectionSettings | null>(null);
   const announced = useRef<string | null>(null);
 
-  const clear = useCallback(() => { activeJobStore.clear(); setJob(null); setResults(null); setLost(false); setLogPull(null); setRestoring(false); }, []);
-  const track = useCallback((j: Job, pullLogs?: (onProgress: TaskProgress) => Promise<AcquisitionResult | AcquisitionResult[]>) => {
-    activeJobStore.set(j.id); setResults(null); setLost(false); setRestoring(false); announced.current = null; setJob(j); setLogPull(null);
+  const clear = useCallback(() => { activeJobStore.clear(); setJob(null); setResults(null); setLost(false); setLogPull(null); setCmsSnap(null); setRestoring(false); }, []);
+  const track = useCallback((
+    j: Job,
+    pullLogs?: (onProgress: TaskProgress) => Promise<AcquisitionResult | AcquisitionResult[]>,
+    buildSnap?: (onProgress: TaskProgress) => Promise<CmsSnapResult>,
+  ) => {
+    activeJobStore.set(j.id); setResults(null); setLost(false); setRestoring(false); announced.current = null; setJob(j); setLogPull(null); setCmsSnap(null);
+    if (buildSnap) {
+      // Independent of the log pull: a snap that fails must not hide the logs, and the other way round.
+      setCmsSnap({ state: "running" });
+      buildSnap((t) => setCmsSnap({ state: "running", progress: progressText(t) }))
+        .then((r) => {
+          setCmsSnap({ state: "done", filename: r.filename });
+          notify({ kind: "ok", title: "CMS snap built", body: "It is on the CMS. An export with masking off includes it." });
+        })
+        .catch((e) => {
+          const message = e instanceof ApiError && e.status !== 0 ? e.message : "Can't reach the server.";
+          setCmsSnap({ state: "error", message });
+          notify({ kind: "error", title: "Couldn't build the CMS snap", body: message });
+        });
+    }
     if (!pullLogs) return;
     setLogPull({ state: "running" });
     pullLogs((t) => setLogPull({ state: "running", progress: progressText(t) }))
@@ -79,7 +109,7 @@ export function JobsProvider({ children }: { children: ReactNode }) {
       });
   }, [notify]);
 
-  useEffect(() => { if (!user) { setJob(null); setResults(null); setLost(false); setLogPull(null); setRestoring(false); setTargetIp(""); setConnectionSettings(null); } }, [user]);
+  useEffect(() => { if (!user) { setJob(null); setResults(null); setLost(false); setLogPull(null); setCmsSnap(null); setRestoring(false); setTargetIp(""); setConnectionSettings(null); } }, [user]);
 
   // Sign-out removes the bearer token, not the opaque job id. Once the same
   // browser session signs in again, recover the persisted server-side run.
@@ -131,5 +161,5 @@ export function JobsProvider({ children }: { children: ReactNode }) {
     else notify({ kind: "error", title: "The run failed", body: "Open Run diagnostics for details." });
   }, [job, notify]);
 
-  return <Ctx.Provider value={{ job, results, restoring, lost, logPull, track, clear, targetIp, setTargetIp, connectionSettings, setConnectionSettings }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ job, results, restoring, lost, logPull, cmsSnap, track, clear, targetIp, setTargetIp, connectionSettings, setConnectionSettings }}>{children}</Ctx.Provider>;
 }
