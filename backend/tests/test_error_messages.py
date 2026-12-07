@@ -48,3 +48,32 @@ def test_pod_and_viewer_failures_end_with_something_to_do(monkeypatch):
     assert reasons
     for r in reasons:
         assert any(w in r.value.lower() for w in ("again", "wait", "try", "can remove it")), r.value
+
+
+def test_ingestion_failures_say_what_is_wrong_in_words_and_what_to_do(tmp_path):
+    from app.ingestion.parsers.base import describe_rejects
+    from collections import Counter
+    text = describe_rejects(Counter({"bad_timestamp": 12, "wrong_field_count": 3, "something_new": 1}))
+    assert "a time that could not be read (12 rows)" in text and "the wrong number of columns (3 rows)" in text
+    assert "something new (1 row)" in text and "_" not in text
+    assert describe_rejects(Counter()) == ""
+
+
+def test_an_unreadable_file_message_says_what_is_supported():
+    from app.ingestion.registry import unrecognised_message
+    m = unrecognised_message("x.bin")
+    assert m.startswith("x.bin:") and "Portrait log export CSV" in m and "choose a different one" in m
+
+
+def test_tool_option_errors_use_the_label_on_the_page_and_keep_the_field_name():
+    from app.collectors.base import ResourceLimits
+    from app.collectors.netshoot import NetshootCollector
+    from app.collectors.tshark import TsharkCollector
+    limits = ResourceLimits(cpu_pct=25, mem_mb=256, max_output_mb=64)
+    with pytest.raises(PluginConfigError) as e:
+        NetshootCollector(limits).configure({"check_interval_seconds": 999})
+    assert "Network check interval (check_interval_seconds)" in str(e.value)
+    t = TsharkCollector(limits)
+    with pytest.raises(PluginConfigError) as e:
+        t.configure({"mode": "import", "upload_id": "nope"})
+    assert "upload_id" in str(e.value)

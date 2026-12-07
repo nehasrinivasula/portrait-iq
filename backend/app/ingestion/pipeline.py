@@ -34,8 +34,8 @@ from typing import Iterable, Optional
 from sqlalchemy import delete, insert
 from sqlalchemy.orm import Session
 
-from app.ingestion.parsers.base import LogParser, ParseReport, UnrecognizedLogFormat
-from app.ingestion.registry import detect_parser, iter_events
+from app.ingestion.parsers.base import LogParser, ParseReport, UnrecognizedLogFormat, describe_rejects
+from app.ingestion.registry import detect_parser, iter_events, unrecognised_message
 from app.models import IngestedFile
 from app.privacy.scanner import scan_columns
 from app.models import NormalizedEvent as EventRow
@@ -101,7 +101,7 @@ def ingest_file(
     label = source_label or path.name
     chosen = parser or detect_parser(path)
     if chosen is None:
-        raise UnrecognizedLogFormat(f"{path.name}: no registered parser recognises this file")
+        raise UnrecognizedLogFormat(unrecognised_message(path.name))
 
     report = ParseReport()
     written = 0
@@ -149,12 +149,15 @@ def ingest_file(
             written += len(batch)
 
         if report.rows_read == 0 and not allow_empty:
-            raise IngestError(f"{path.name}: contained no log rows")
+            raise IngestError(
+                f"{path.name} has no log rows (only a header, or nothing). Check that the export finished "
+                "and that the time range had logs, then import it again.")
         if max_reject_rate is not None and report.reject_rate > max_reject_rate:
             raise IngestError(
                 f"{path.name}: {report.rows_rejected} of {report.rows_read} rows "
-                f"({report.reject_rate:.1%}) could not be converted, over the "
-                f"{max_reject_rate:.1%} limit; reasons: {dict(report.reject_reasons)}"
+                f"({report.reject_rate:.1%}) could not be read, over the "
+                f"{max_reject_rate:.1%} limit. {describe_rejects(report.reject_reasons)} "
+                "The file may be damaged, cut short or edited: export it again and import the new file."
             )
         db.add(IngestedFile(
             source_file=label,

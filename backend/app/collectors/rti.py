@@ -194,11 +194,11 @@ class RtiCollector(Collector):
             raise PluginConfigError("UMF RTI can't run: GE's rtitools image is missing from this system. Ask whoever looks after Portrait IQ to load it; your other tools still work.")
         domain = options.get("domain", self.DEFAULT_DOMAIN)
         if domain not in DOMAINS or isinstance(domain, bool):
-            raise PluginConfigError(f"rti domain must be one of {list(DOMAINS)}")
+            raise PluginConfigError(f"RTI domain (domain) must be one of {list(DOMAINS)}.")
         duration_s = options.get("duration_s", self.DEFAULT_DURATION_S)
         if (not isinstance(duration_s, int) or isinstance(duration_s, bool)
                 or not 10 <= duration_s <= self.MAX_DURATION_S):
-            raise PluginConfigError(f"rti duration_s must be a whole number from 10 to {self.MAX_DURATION_S}")
+            raise PluginConfigError(f"RTI capture length (duration_s) must be a whole number of seconds from 10 to {self.MAX_DURATION_S}.")
         self.domain, self.duration_s = domain, duration_s
         self.artifact = self.upload_id = None
         self.files = {}
@@ -230,10 +230,10 @@ class RtiCollector(Collector):
             kind, _ext, label = ARTIFACTS[artifact]
             if not uploads.is_valid_id(upload_id):
                 raise PluginConfigError(
-                    f"rti import mode needs the upload_id returned by POST /api/uploads?kind={kind}"
+                    f"Upload the {label} first (POST /api/uploads?kind={kind}), then pass its upload_id."
                 )
             if not uploads.exists(upload_id, kind):
-                raise PluginConfigError(f"rti: no uploaded {label} with that upload_id")
+                raise PluginConfigError(f"The uploaded {label} isn't on the server any more (no upload with that upload_id). Upload it again.")
         self.files = dict(files)
         if "files" in options:
             self.artifact = self.upload_id = None
@@ -317,7 +317,7 @@ class RtiCollector(Collector):
         if self.mode == "import":   # ingest an uploaded GUI export; no target, pod or network
             return self._import(out_dir)
         if not is_host(target_ip):
-            raise PluginError(f"rti: target {target_ip!r} is not an IP address or host name")
+            raise PluginError(f"The target {target_ip!r} is not an IP address or host name. Use something like 192.168.0.3 or lab-pc.local.")
         if self._pod:            # run() again after a partial failure: start clean
             self.cleanup()
 
