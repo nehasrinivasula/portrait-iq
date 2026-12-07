@@ -7,6 +7,14 @@ export const tokenStore = {
   clear: () => sessionStorage.removeItem(TOKEN_KEY),
 };
 
+/** The one wording for "the request never got an answer", so every page says the same thing. */
+export const UNREACHABLE =
+  "Can't reach the server. Check the connection and try again. If it keeps happening, the system may be restarting: wait a minute.";
+
+/** A message for a failed request: the server's own words when it answered, else the fallback. */
+export const errorText = (e: unknown, fallback = "Something went wrong. Try again."): string =>
+  e instanceof ApiError ? e.message : fallback;
+
 export class ApiError extends Error {
   constructor(public status: number, message: string, public code?: string) {
     super(message);
@@ -37,7 +45,7 @@ async function send(path: string, init: RequestInit): Promise<Response> {
   try {
     res = await fetch(path, { ...init, headers });
   } catch {
-    throw new ApiError(0, "Cannot reach the server.", "network");
+    throw new ApiError(0, UNREACHABLE, "network");
   }
   if (res.status === 401 && token) onUnauthorized?.("expired");
   if (res.status === 423 && token) onUnauthorized?.("locked");

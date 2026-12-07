@@ -26,6 +26,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.messages import RUN_GONE, EXPORT_GONE
 from app.audit import log_action
 from app.auth import User, get_active_user, get_unlocked_user
 from app.db import SessionLocal, get_db
@@ -155,7 +156,7 @@ def _job(db: Session, job_id: str):
     try:
         return service.find_job(db, job_id)
     except LookupError:
-        raise HTTPException(404, "Run not found.") from None
+        raise HTTPException(404, RUN_GONE) from None
 
 
 @router.get("/jobs/{job_id}/package/preview", response_model=PreviewOut)
@@ -241,7 +242,7 @@ def download(job_id: str, db: Session = Depends(get_db), user: User = Depends(ge
 def _export_or_404(export_id: str) -> service.PackageStatus:
     status = service.load_export(export_id)
     if status is None:
-        raise HTTPException(404, "Export not found.")
+        raise HTTPException(404, EXPORT_GONE)
     return status
 
 
@@ -272,7 +273,7 @@ def start_export(req: ExportRequest, background_tasks: BackgroundTasks,
             _job(db, scope)
             status = service.start(db, scope, masked=req.mask, requested_by=user.id)
     except LookupError:
-        raise HTTPException(404, "Run not found.") from None
+        raise HTTPException(404, RUN_GONE) from None
     except service.PackageError as e:
         raise HTTPException(409, str(e))
     log_action(db, user.id, "package_create",
@@ -305,7 +306,7 @@ def delete_export(export_id: str, db: Session = Depends(get_db), user: User = De
     try:
         status = service.delete_export(export_id)
     except LookupError:
-        raise HTTPException(404, "Export not found.") from None
+        raise HTTPException(404, EXPORT_GONE) from None
     except service.PackageError as e:
         raise HTTPException(409, str(e))
     log_action(db, user.id, "package_delete",

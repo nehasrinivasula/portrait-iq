@@ -28,6 +28,7 @@ from typing import Any, Optional
 
 from kubernetes.client.exceptions import ApiException
 
+from app.messages import ASK_ADMIN
 from app.collectors import k8s
 from app.collectors.base import Collector, CollectorResult, PluginConfigError, PluginError
 from app.config import diagnostics_namespaces, settings
@@ -270,7 +271,7 @@ class KubernetesCollector(Collector):
     def configure(self, options: dict) -> None:
         super().configure(options)
         if not settings.k8s_diagnostics_enabled:
-            raise PluginConfigError("Kubernetes diagnostics is turned off on this server (K8S_DIAGNOSTICS_ENABLED).")
+            raise PluginConfigError(f"Kubernetes diagnostics is turned off on this server (K8S_DIAGNOSTICS_ENABLED). {ASK_ADMIN}")
 
     def run(self, target_ip: str) -> CollectorResult:
         out_dir = self.require_output_dir()

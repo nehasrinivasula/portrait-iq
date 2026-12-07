@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { ApiError } from "../../api";
+import { ApiError, errorText } from "../../api";
 import {
   banner, chooseCleanup, countSelection, deleteSnapsThenSignOut, describeSelection, snapWarning, getCleanup, groupTitle, hasPendingPods, outcomeSummary,
   pendingIds,
@@ -47,7 +47,7 @@ export default function CleanupDialog({ context, onClose, onSignOut }: Props) {
       const r = await deleteSnapsThenSignOut(cleanupCmsSnaps, () => onSignOut?.(0));
       if (!r.signedOut) { setSnaps(r.left); setSnapError(r.message); }
     } catch (e) {
-      setSnapError(e instanceof ApiError && e.status !== 0 ? e.message : "Can't reach the server.");
+      setSnapError(errorText(e));
     } finally {
       setSnapBusy(false);
     }
@@ -82,7 +82,7 @@ export default function CleanupDialog({ context, onClose, onSignOut }: Props) {
       setStatus(r.status);
       setPicked(new Set(pendingIds(r.status)));
     } catch (e) {
-      setError(e instanceof ApiError && e.status !== 0 ? e.message : "Can't reach the server.");
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }

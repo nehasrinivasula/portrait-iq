@@ -63,10 +63,16 @@ def iter_events(
     path = Path(path)
     chosen = parser or detect_parser(path)
     if chosen is None:
-        raise UnrecognizedLogFormat(f"{path.name}: no registered parser recognises this file")
+        raise UnrecognizedLogFormat(unrecognised_message(path.name))
     report = report if report is not None else ParseReport()
     report.parser = chosen.name
     report.source_file = path.name
     for event in chosen.parse(path, report):
         report.observe(event)
         yield event
+
+
+def unrecognised_message(name: str) -> str:
+    """What a person sees when no parser can read a file: what is supported, and what to try."""
+    return (f"{name}: Portrait IQ does not recognise this as a log it can read. It reads Portrait log export CSV "
+            "files and Kubernetes log files. Check that the file is an unedited export, or choose a different one.")

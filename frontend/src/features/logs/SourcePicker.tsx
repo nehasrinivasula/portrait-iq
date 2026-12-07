@@ -80,7 +80,7 @@ export default function SourcePicker({ selected, file, onSelect, reloadKey }: Pr
         emptyText={sets === null ? "Loading…" : "No runs or imports yet. Use Import log files."} />
       <Dropdown id="logs-file" label="File" value={file ?? ""} onChange={(v) => onSelect(selected, v || null)}
         options={fileOptions} anyLabel={selected === null ? "Pick a run or import first" : "All files"} disabled={selected === null}
-        emptyText={files === "error" ? "Couldn't list the files." : files === null ? "Loading…" : "No log files."}
+        emptyText={files === "error" ? "Couldn't list the files. Try again." : files === null ? "Loading…" : "No log files."}
         description="One log file inside the chosen source." />
     </section>
   );

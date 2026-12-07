@@ -32,6 +32,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
+from app.messages import ASK_ADMIN
 from app.collectors import k8s
 from app.collectors.base import Collector, CollectorResult, PluginConfigError, PluginError
 from app.config import diagnostics_namespaces, settings
@@ -229,7 +230,7 @@ class CoreDumpsCollector(Collector):
     def configure(self, options):
         super().configure(options)
         if not settings.core_dumps_enabled:
-            raise PluginConfigError("Core dump collection can't run: CORE_DUMPS_ENABLED is not set.")
+            raise PluginConfigError(f"Core dump collection is turned off on this server (CORE_DUMPS_ENABLED is not set). {ASK_ADMIN}")
 
     def audit_fields(self):
         return {"core_dumps_host_path": settings.core_dumps_host_path,
@@ -302,7 +303,7 @@ class CoreDumpsCollector(Collector):
         except PluginError as e:
             raise PluginError(
                 f"core_dumps reader pod did not start on {node or 'a node'}: {e}",
-                safe_reason="The core dump reader could not start: a folder may be missing on the node.",
+                safe_reason="The core dump reader could not start: a folder may be missing on the node. Run it again; if it keeps failing, tell whoever looks after Portrait IQ.",
             ) from None
         return pod
 

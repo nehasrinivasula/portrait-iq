@@ -75,11 +75,13 @@ class PortraitCsvParser(LogParser):
             reader = csv.reader(fh)
             header = next(reader, None)
             if not header:
-                raise UnrecognizedLogFormat(f"{path.name}: empty file")
+                raise UnrecognizedLogFormat(f"{path.name} is empty. Check that the export finished saving, then import it again.")
             cols = {h.strip(): i for i, h in enumerate(header)}
             missing = [c for c in REQUIRED_COLUMNS if c not in cols]
             if missing:
-                raise UnrecognizedLogFormat(f"{path.name}: missing columns {missing}")
+                raise UnrecognizedLogFormat(
+                    f"{path.name} is missing columns that Portrait log exports have ({', '.join(missing)}). "
+                    "Check that it is an unedited log export, or choose a different file.")
 
             i_ts, i_lvl = cols["timeStampAndOffset"], cols["logLevel"]
             i_host, i_cat, i_msg = cols["hostName"], cols["eventCategory"], cols["description"]

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ApiError } from "../../api";
+import { ApiError, UNREACHABLE } from "../../api";
 import { isEnded, progressText, runTask, waitForTask, type TaskStatus } from "./tasksApi";
 
 const task = (over: Partial<TaskStatus> = {}): TaskStatus => ({
@@ -49,14 +49,14 @@ describe("waitForTask", () => {
   it("rides out a few failed polls, then continues", async () => {
     let calls = 0;
     const fetchTask = async () => {
-      if (++calls < 3) throw new ApiError(0, "Cannot reach the server.", "network");
+      if (++calls < 3) throw new ApiError(0, UNREACHABLE, "network");
       return task({ status: "done", result: "ok" });
     };
     await expect(waitForTask("t1", undefined, { fetchTask: fetchTask as never, wait: noWait })).resolves.toBe("ok");
   });
 
   it("gives up after repeated poll failures", async () => {
-    const fetchTask = async () => { throw new ApiError(0, "Cannot reach the server.", "network"); };
+    const fetchTask = async () => { throw new ApiError(0, UNREACHABLE, "network"); };
     await expect(waitForTask("t1", undefined, { fetchTask, wait: noWait })).rejects.toMatchObject({ status: 0 });
   });
 

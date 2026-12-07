@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type FormEvent, type ReactNode } from "reac
 import * as RadioGroup from "@radix-ui/react-radio-group";
 import { Link } from "react-router-dom";
 import "../devices/devices.css";
-import { ApiError } from "../../api";
+import { ApiError, errorText } from "../../api";
 import { validateTargetIp } from "../../validation";
 import { checkConnection, type ConnectivityResult } from "../connect/connectionApi";
 import { discover, KIND_LABELS, listDevices, SEARCH_LENGTHS, sortDevices, type Device } from "../devices/devicesApi";
@@ -58,7 +58,7 @@ function Devices({ selectedIp, onPick, capture }: {
   async function search() {
     setBusy(true); setError(null);
     try { setDevices(sortDevices((await discover(capture ? length : SEARCH_LENGTHS[0].s, sweep)).devices)); }
-    catch (e) { setError(e instanceof ApiError && e.status !== 0 ? e.message : "Can't reach the server."); }
+    catch (e) { setError(errorText(e)); }
     finally { setBusy(false); }
   }
 
@@ -194,7 +194,7 @@ function Panel({ title, link, children }: { title: string; link?: { to: string; 
 }
 
 function Loaded<T>({ value, empty, children }: { value: T[] | null | "error"; empty: string; children: (v: T[]) => ReactNode }) {
-  if (value === "error") return <p className="text-error" role="alert">Couldn't load this.</p>;
+  if (value === "error") return <p className="text-error" role="alert">Couldn't load this. Reload the page, or try again in a minute.</p>;
   if (value === null) return <p className="muted" role="status">Loading…</p>;
   if (value.length === 0) return <p className="muted">{empty}</p>;
   return <>{children(value)}</>;

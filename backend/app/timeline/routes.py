@@ -4,6 +4,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from app.messages import RUN_GONE
 from app.audit import log_action
 from app.auth import User, get_active_user
 from app.db import get_db
@@ -31,7 +32,7 @@ def get_timeline(
     """The run's capture events (from its tshark result) and its log events in the capture's time window,
     with the two clocks compared. Returns log lines, so a locked session is refused, as for /api/logs."""
     if db.get(Job, job_id) is None:
-        raise HTTPException(404, "job not found")
+        raise HTTPException(404, RUN_GONE)
     try:
         f = build_filter(devices=device, severities=severity, min_severity=min_severity)
     except FilterError as e:
