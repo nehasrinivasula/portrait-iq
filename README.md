@@ -105,6 +105,11 @@ sensitive.
   you finish with real lab data.
 - The audit log records who did what, never file contents, search text or
   secrets.
+- A CMS log snap is scanned for personal data as streamed text, and a masked
+  export holds a masked copy of it. The scanner reads a line in pieces of at
+  most 1 MB, so a line over 1 MB is cut there, and a value that straddles the
+  cut can be missed. Details are in
+  [docs/PHI-PII-COLLECTION-POINTS.md](docs/PHI-PII-COLLECTION-POINTS.md) (row 12).
 
 ## Contributing
 
