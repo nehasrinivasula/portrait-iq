@@ -292,6 +292,7 @@ def generate_cms_snap(req: CmsGenerateRequest, db: Session = Depends(get_db), us
     now = datetime.utcnow()
     if now < until <= now + timedelta(seconds=settings.cms_generate_clock_skew_seconds):
         until = now.replace(microsecond=0)
+        window += f" sent_end={until.isoformat()}"      # the audit row shows both the requested end and the one sent
     if until <= since:
         raise _cms_refused(db, user, 422, "The end time must be after the start time.", window)
     limit = settings.cms_generate_max_window_minutes

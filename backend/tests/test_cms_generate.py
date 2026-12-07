@@ -336,3 +336,15 @@ def test_the_skew_allowance_is_a_setting(client, monkeypatch):
     r = client.post("/api/sources/cms/generate", json={
         "since": (end - timedelta(minutes=5)).isoformat(), "until": end.isoformat()})
     assert r.status_code == 422 and "future" in r.json()["detail"]
+
+
+def test_a_refusal_after_the_end_was_pulled_back_logs_both_ends(client, engine):
+    end = datetime.utcnow().replace(microsecond=0) + timedelta(minutes=2)
+    r = client.post("/api/sources/cms/generate", json={
+        "since": (end - timedelta(minutes=90)).isoformat(), "until": end.isoformat()})
+    assert r.status_code == 422
+    from app.models import AuditLogEntry
+    db = sessionmaker(bind=engine)()
+    detail = db.query(AuditLogEntry).filter_by(action="cms_snap_request_refused").one().detail
+    db.close()
+    assert f"to {end.isoformat()}" in detail and "sent_end=" in detail

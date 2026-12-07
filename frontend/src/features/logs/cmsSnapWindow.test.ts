@@ -18,9 +18,14 @@ describe("snapWindow", () => {
       expect(r.window.clamped).toBe(true);
     }
   });
-  it("stops at now when the range ends in the future", () => {
-    const r = snapWindow(at("21:50"), new Date("2026-12-06T23:00:00Z"), 30, null, now);
-    expect(r.ok && r.window.until).toEqual(now);
+  it("stops 30 minutes before now, where the CMS has logs, when the range runs up to now", () => {
+    const r = snapWindow(at("20:50"), new Date("2026-12-06T23:00:00Z"), 30, null, now);
+    expect(r.ok && r.window.until).toEqual(at("21:30"));
+    expect(r.ok && r.window.clamped).toBe(true);
+  });
+  it("says so when the whole range is in the last 30 minutes", () => {
+    const r = snapWindow(at("21:50"), now, 30, null, now);
+    expect(r).toEqual({ ok: false, reason: "The CMS has no logs in this time range." });
   });
   it("starts no earlier than the CMS's first log", () => {
     const r = snapWindow(at("20:00"), at("20:20"), 30, "2026-12-06T20:10:00.123456", now);
