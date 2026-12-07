@@ -60,6 +60,8 @@ def client(engine, staging, monkeypatch):
         finally:
             session.close()
 
+    from app.sources import cms_snaps
+    cms_snaps._remembered.clear()
     FakeCms.generated, FakeCms.fail_generate = [], None
     FakeCms.snaps, FakeCms.deleted, FakeCms.fail_delete = ["old.zip"], [], set()
     monkeypatch.setattr("app.sources.routes.CmsClient", FakeCms)
@@ -240,9 +242,9 @@ def test_cleanup_when_the_cms_cannot_be_listed_is_a_502(client, monkeypatch):
 
 # --- sign-out: the snap record is wiped with the session, so the sign-out dialog must offer the delete first ----
 
-def test_a_built_snap_is_listed_before_sign_out_and_forgotten_after(client, engine):
-    """The sign-out dialog reads built_snaps. Once the session is wiped nothing tracks the snap any more, which is
-    why the dialog has to ask (delete or keep) before the engineer signs out."""
+def test_a_built_snap_is_still_found_after_a_wipe(client, engine):
+    """A wipe (sign-out, or the idle sweeper with no dialog) removes the task records, but the names of snaps this
+    app built are kept, so the cleanup can still delete them and nothing is orphaned on the CMS."""
     from app.cleanup import wipe
     FakeCms.snaps.append("SerialUnknown_x_x_x_22-37-54.zip")
     client.post("/api/sources/cms/generate", json=_window())
@@ -251,7 +253,22 @@ def test_a_built_snap_is_listed_before_sign_out_and_forgotten_after(client, engi
     wipe.wipe(db)                       # what sign-out does once nothing is running
     db.close()
     assert FakeCms.snaps == ["old.zip", "SerialUnknown_x_x_x_22-37-54.zip"]     # still on the CMS ...
-    assert client.get("/api/sources/cms/status").json()["built_snaps"] == []    # ... and no longer tracked
+    assert client.get("/api/sources/cms/status").json()["built_snaps"] == ["SerialUnknown_x_x_x_22-37-54.zip"]
+    assert client.post("/api/sources/cms/cleanup").json()["deleted"] == ["SerialUnknown_x_x_x_22-37-54.zip"]
+    assert FakeCms.snaps == ["old.zip"]
+    assert client.get("/api/sources/cms/status").json()["built_snaps"] == []    # deleted: no longer remembered
+
+
+def test_the_idle_sweeper_wipe_keeps_the_snap_names_too(client, engine):
+    from app.cleanup import wipe
+    from app.models import SessionActivity
+    FakeCms.snaps.append("SerialUnknown_x_x_x_22-37-54.zip")
+    client.post("/api/sources/cms/generate", json=_window())
+    db = sessionmaker(bind=engine)()
+    db.add(SessionActivity(session_id="s1", user_id="tester", last_active_at=0.0)); db.commit()
+    assert wipe.wipe_if_session_over(db) is True       # every session idle: wiped with no dialog
+    db.close()
+    assert client.get("/api/sources/cms/status").json()["built_snaps"] == ["SerialUnknown_x_x_x_22-37-54.zip"]
 
 
 def test_choosing_delete_at_sign_out_removes_the_snap_before_the_wipe(client, engine):

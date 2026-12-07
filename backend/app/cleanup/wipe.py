@@ -99,6 +99,11 @@ def wipe(db: Session) -> list[str]:
     retried by the periodic check (retry_leftovers) until it is gone."""
     global _pods_unlisted
     pods_left, listed = _remove_pods()
+    try:    # the task records go with the rows: keep the names of CMS snaps this app built so they can still be cleaned up
+        from app.sources.cms_snaps import remember_built_snaps
+        remember_built_snaps(db)
+    except Exception:  # noqa: BLE001  never stop the wipe
+        log.exception("wipe: could not note the CMS snaps this app built")
     for table in reversed(Base.metadata.sorted_tables):
         db.execute(table.delete())
     db.commit()

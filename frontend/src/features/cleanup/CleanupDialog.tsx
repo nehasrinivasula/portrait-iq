@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ApiError } from "../../api";
 import {
-  banner, chooseCleanup, countSelection, describeSelection, getCleanup, groupTitle, hasPendingPods, outcomeSummary,
+  banner, chooseCleanup, countSelection, deleteSnapsThenSignOut, describeSelection, snapWarning, getCleanup, groupTitle, hasPendingPods, outcomeSummary,
   pendingIds,
   type CleanupOutcome, type CleanupStatus,
 } from "./cleanupApi";
@@ -44,13 +44,8 @@ export default function CleanupDialog({ context, onClose, onSignOut }: Props) {
     setSnapBusy(true);
     setSnapError(null);
     try {
-      const r = await cleanupCmsSnaps();
-      if (r.failed.length) {
-        setSnaps(r.failed);
-        setSnapError(`Deleted ${r.deleted.length}; ${r.failed.length} could not be deleted. ${r.problem ?? ""}`);
-        return;
-      }
-      onSignOut?.(0);
+      const r = await deleteSnapsThenSignOut(cleanupCmsSnaps, () => onSignOut?.(0));
+      if (!r.signedOut) { setSnaps(r.left); setSnapError(r.message); }
     } catch (e) {
       setSnapError(e instanceof ApiError && e.status !== 0 ? e.message : "Can't reach the server.");
     } finally {
@@ -116,9 +111,8 @@ export default function CleanupDialog({ context, onClose, onSignOut }: Props) {
           </p>
           {snaps.length > 0 && (
             <div className="alert warn" role="group" aria-label="CMS snaps left on the CMS">
-              <strong>{snaps.length} CMS log snap{snaps.length === 1 ? "" : "s"} built by this app {snaps.length === 1 ? "is" : "are"} still on the CMS</strong>
-              About 63 MB per 5 minutes each. Signing out forgets that this app built {snaps.length === 1 ? "it" : "them"}, so
-              {" "}{snaps.length === 1 ? "it" : "they"} would stay on the customer system until someone deletes {snaps.length === 1 ? "it" : "them"} there.
+              <strong>{snapWarning(snaps.length).title}</strong>
+              {snapWarning(snaps.length).body}
               {snapError && <span className="error-text" role="alert"> {snapError}</span>}
             </div>
           )}
