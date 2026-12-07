@@ -139,3 +139,39 @@ def test_a_cms_refusal_fails_the_task_with_its_message(client):
     FakeCms.fail_generate = "The CMS did not accept the snap request (HTTPStatusError)."
     task = client.post("/api/sources/cms/generate", json=_window()).json()
     assert task["status"] == "failed" and "did not accept" in task["error"]
+
+
+def _audit_actions(client):
+    return [a["action"] for a in client.get("/api/audit").json()["items"]]
+
+
+def test_the_cms_actions_show_on_the_audit_page(client):
+    client.post("/api/sources/cms/generate", json=_window())
+    actions = _audit_actions(client)
+    assert "cms_snap_generate_request" in actions and "cms_snap_generated" in actions
+
+
+def test_a_refused_request_is_audited_too(client, monkeypatch):
+    assert client.post("/api/sources/cms/generate", json=_window(minutes=31)).status_code == 422
+    monkeypatch.setattr(settings, "cms_generate_enabled", False)
+    assert client.post("/api/sources/cms/generate", json=_window()).status_code == 409
+    assert _audit_actions(client).count("cms_snap_generate_rejected") == 2
+
+
+def test_a_cms_that_cannot_give_its_start_date_is_a_502_and_audited(client, monkeypatch):
+    def boom(self): raise SourceError("The CMS earliest log date could not be read (ConnectError).")
+    monkeypatch.setattr(FakeCms, "earliest", boom)
+    assert client.post("/api/sources/cms/generate", json=_window()).status_code == 502
+    assert "cms_snap_generate_rejected" in _audit_actions(client)
+
+
+def test_the_same_window_twice_is_one_task_but_another_window_is_its_own(client, engine):
+    from app.tasks import service as tasks
+    w = _window()
+    db = sessionmaker(bind=engine)()
+    scope = f"cms:{datetime.fromisoformat(w['since']).isoformat()}|{datetime.fromisoformat(w['until']).isoformat()}"
+    running, _ = tasks.create_task(db, kind="cms_generate", actor="tester", session_id=None, params={}, scope=scope)
+    same = client.post("/api/sources/cms/generate", json=w).json()
+    assert same["id"] == running.id and FakeCms.generated == []     # the running one is returned, nothing new started
+    other = client.post("/api/sources/cms/generate", json=_window(ago_minutes=120)).json()
+    assert other["id"] != running.id and other["status"] == "done" and len(FakeCms.generated) == 1

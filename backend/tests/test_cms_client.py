@@ -97,3 +97,8 @@ def test_delete_reports_an_http_error_without_the_body():
     with pytest.raises(SourceError) as e:
         _client(lambda req: httpx.Response(500, text="secret internals")).delete("a.zip")
     assert "secret" not in str(e.value)
+
+
+def test_earliest_with_a_zone_is_turned_into_naive_utc():
+    c = _client(lambda req: httpx.Response(200, text="2026-09-28T12:28:19-05:00"))
+    assert c.earliest() == datetime(2026, 9, 28, 17, 28, 19)

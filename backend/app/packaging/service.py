@@ -401,6 +401,7 @@ def build(db: Session, export_id: str) -> PackageStatus:
         zip_step = next(s for s in status.steps if s.id == "zip")
         _run_step(ctx, zip_step, _write_zip, fatal=True)
         status.state = "ready"
+        _run_after_zip(ctx)
     except _Fatal as e:
         status.state, status.error = "failed", str(e)
     except Exception as e:  # noqa: BLE001  the status must always end, whatever happened
@@ -441,6 +442,8 @@ class _Ctx:
     readiness: Optional[Readiness] = None
     persist: bool = True       # False for a run inside a set: only the set's status is saved
     report: dict = field(default_factory=dict)   # privacy/report.json; the tools and system steps add sections
+    # Things to do only once the zip is written (e.g. removing a CMS snap from the CMS). Shared with a set's runs.
+    after_zip: list = field(default_factory=list)
 
 
 def _run_step(ctx: _Ctx, step: Step, func, *, fatal: bool = False) -> None:
@@ -812,12 +815,24 @@ def _add_cms_snap(ctx: _Ctx, sys_dir: Path, got: dict[str, list[str]], step: Ste
         # The snap is in the export zip as it came (masking is off) and the scanner cannot read inside it.
         scans.append(_file_entry("cms_logs", snap,
                                  ArtifactScan(reason="archive (zip): its contents are not scanned"), True))
-        _delete_built_snap(ctx, client, snap, step)
+        # Not before the zip exists: if the zip step fails, the snap on the CMS is the only copy.
+        ctx.after_zip.append(lambda: _delete_built_snap(ctx, client, snap))
     except SourceError as e:
         step.issues.append(Issue("CMS logs", str(e)))
 
 
-def _delete_built_snap(ctx: _Ctx, client, snap: str, step: Step) -> None:
+def _run_after_zip(ctx: _Ctx) -> None:
+    """Run what was waiting for the zip. Never raises: the export is already ready, so a problem is a warning."""
+    for action in ctx.after_zip:
+        try:
+            action()
+        except Exception:  # noqa: BLE001
+            log.exception("package %s: a step after the zip failed", ctx.scope)
+    ctx.after_zip.clear()
+    _save(ctx.status)
+
+
+def _delete_built_snap(ctx: _Ctx, client, snap: str) -> None:
     """A snap this app built is removed from the CMS once it is in the export, so snaps do not pile up on a live
     GE service. Only a snap whose name a finished cms_generate task recorded is ever deleted; one somebody else
     made is left alone. A failed delete is a note on the step, never a failed export."""
@@ -834,7 +849,7 @@ def _delete_built_snap(ctx: _Ctx, client, snap: str, step: Step) -> None:
     try:
         client.delete(snap)
     except SourceError as e:
-        step.issues.append(Issue("CMS logs", f"The snap is in the export, but it could not be deleted from the CMS: {e}"))
+        ctx.status.warnings.append(f"The CMS snap is in the export, but it could not be deleted from the CMS: {e}")
         return
     log_action(ctx.db, ctx.status.requested_by, "cms_snap_deleted", detail=f"snap={snap} after export")
 
@@ -1035,7 +1050,7 @@ def _step_run(ctx: _Ctx, step: Step) -> None:
                         requested_by=ctx.status.requested_by, started_at=ctx.status.started_at,
                         run_status=job.status,
                         steps=[Step(i, label) for i, label in STEPS if i != "zip"])
-    sub_ctx = _Ctx(db=ctx.db, scope=job.id, job=job, work=work, status=sub, persist=False)
+    sub_ctx = _Ctx(db=ctx.db, scope=job.id, job=job, work=work, status=sub, persist=False, after_zip=ctx.after_zip)
     for s in sub.steps:
         _run_step(sub_ctx, s, _STEP_FUNCS[s.id])
     step.label = f"Adding run {folder}"

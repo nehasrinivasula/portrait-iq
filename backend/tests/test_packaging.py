@@ -995,6 +995,48 @@ def test_nothing_is_deleted_unless_generate_is_enabled(env, tmp_path, monkeypatc
 
 
 def test_a_failed_delete_is_a_note_not_a_failed_export(env, tmp_path, monkeypatch):
-    names, issues, deleted, _ = _cms_export(env, tmp_path, monkeypatch, built=True, delete_fails=True)
+    names, _, deleted, seed = _cms_export(env, tmp_path, monkeypatch, built=True, delete_fails=True)
     assert "system/cms_logs/mine.zip" in names and deleted == []
-    assert any("could not be deleted from the CMS" in i for i in issues)
+    assert any("could not be deleted from the CMS" in w for w in _export_warnings(env))
+
+
+def _export_warnings(env):
+    client, _ = env
+    return client.get("/api/jobs/unassigned/package").json()["warnings"]
+
+
+def test_the_snap_is_not_deleted_when_the_zip_cannot_be_written(env, tmp_path, monkeypatch):
+    """If the zip step fails, the snap on the CMS is the only copy, so it must still be there."""
+    def no_zip(ctx, step):
+        from app.packaging.service import PackageError
+        raise PackageError("The zip could not be written (disk full).")
+    monkeypatch.setattr("app.packaging.service._write_zip", no_zip)
+    client, seed = env
+    import json as _json
+    from app.models import BackgroundTask
+    _import_unassigned(seed, tmp_path)
+    monkeypatch.setattr("app.config.settings.cms_base_url", "http://cms.invalid")
+    monkeypatch.setattr("app.config.settings.cms_generate_enabled", True)
+    seed.add(BackgroundTask(kind="cms_generate", requested_by="tester", status="done", params="{}",
+                            result=_json.dumps({"filename": "mine.zip"})))
+    seed.commit()
+    deleted = []
+
+    class FakeCms:
+        def __init__(self, *_a, **_k): ...
+        def list_snaps(self): return ["mine.zip"]
+        def download(self, name, out):
+            out.parent.mkdir(parents=True, exist_ok=True); out.write_bytes(b"PK"); return out
+        def delete(self, name): deleted.append(name)
+
+    monkeypatch.setattr("app.sources.cms_client.CmsClient", FakeCms)
+    client.post("/api/jobs/unassigned/package", json={"mask": False})
+    assert client.get("/api/jobs/unassigned/package").json()["state"] == "failed"
+    assert deleted == []
+
+
+def test_the_cms_delete_shows_in_the_audit_page(env, tmp_path, monkeypatch):
+    _cms_export(env, tmp_path, monkeypatch, built=True)
+    client, _ = env
+    actions = [a["action"] for a in client.get("/api/audit").json()["items"]]
+    assert "cms_snap_deleted" in actions

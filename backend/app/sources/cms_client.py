@@ -7,7 +7,7 @@ new snap ("... submitted successfully: <name>.zip"); the snap shows up in the li
 a ZIP (not a tar), about 63 MB for 5 minutes of logs."""
 import re
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -54,7 +54,9 @@ class CmsClient:
         try:
             resp = self._http.get("/cms/sprsnap/startdate")
             resp.raise_for_status()
-            return datetime.fromisoformat(resp.text.strip())
+            first = datetime.fromisoformat(resp.text.strip())
+            # Compared with naive UTC times everywhere else: a zone, if the CMS ever sends one, is applied here.
+            return first.astimezone(timezone.utc).replace(tzinfo=None) if first.tzinfo else first
         except (httpx.HTTPError, ValueError) as e:
             raise SourceError(f"The CMS earliest log date could not be read ({type(e).__name__}).") from None
 
