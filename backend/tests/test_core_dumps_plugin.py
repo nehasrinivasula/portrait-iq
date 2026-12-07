@@ -157,10 +157,10 @@ def node_file(root: Path, node: str, path: str, data: bytes) -> Path:
     return p
 
 
-def collector(tmp_path, runner, reason="Ticket 42: view pod crashed") -> CoreDumpsCollector:
+def collector(tmp_path, runner) -> CoreDumpsCollector:
     c = CoreDumpsCollector(LIMITS)
     c._make_runner = lambda: runner
-    c.configure({"reason": reason})
+    c.configure({})
     out = tmp_path / "job" / "core_dumps"
     out.mkdir(parents=True)
     c.bind_job("job-1", out)
@@ -184,24 +184,19 @@ def cluster(tmp_path):
 def test_off_unless_enabled(monkeypatch):
     monkeypatch.setattr(settings, "core_dumps_enabled", False)
     with pytest.raises(PluginConfigError, match="CORE_DUMPS_ENABLED"):
+        CoreDumpsCollector(LIMITS).configure({})
+
+
+def test_takes_no_options(enabled):
+    with pytest.raises(PluginConfigError, match="takes no options"):
         CoreDumpsCollector(LIMITS).configure({"reason": "x"})
 
 
-@pytest.mark.parametrize("options,match", [
-    ({}, "give a reason"), ({"reason": "   "}, "give a reason"), ({"reason": 5}, "must be text"),
-    ({"reason": "x" * 501}, "500 characters"), ({"reason": "x", "path": "/etc"}, "unexpected options"),
-])
-def test_needs_a_reason_and_nothing_else(enabled, options, match):
-    with pytest.raises(PluginConfigError, match=match):
-        CoreDumpsCollector(LIMITS).configure(options)
-
-
-def test_reason_is_audited_and_redacted(enabled):
+def test_audit_records_the_folders_read(enabled):
     c = CoreDumpsCollector(LIMITS)
-    c.configure({"reason": "  crash on bed 4, password=abcdef123456  "})
+    c.configure({})
     fields = c.audit_fields()
-    assert fields["core_dumps_reason"].startswith("crash on bed 4")
-    assert "abcdef123456" not in fields["core_dumps_reason"]
+    assert "core_dumps_reason" not in fields
     assert fields["core_dumps_host_path"] == "/var/crash"
 
 

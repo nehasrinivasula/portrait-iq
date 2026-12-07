@@ -3,7 +3,7 @@ import * as RadioGroup from "@radix-ui/react-radio-group";
 import DurationField from "./DurationField";
 import RtiExportGuide from "./RtiExportGuide";
 import {
-  CORE_DUMPS_REASON_MAX, RTI_ARTIFACTS, TSHARK_DURATION, TSHARK_PRESETS,
+  RTI_ARTIFACTS, TSHARK_DURATION, TSHARK_PRESETS,
   type Choices, type RtiArtifactId, type TsharkChoice,
 } from "./options";
 
@@ -158,21 +158,13 @@ export function PrometheusTsdbOptions() {
   );
 }
 
-export function CoreDumpsOptions({ uid, choices, onChoices, errors }: Omit<Props, "upload">) {
-  const error = errors["core_dumps.reason"];
+/** No settings: copies every core dump it finds. */
+export function CoreDumpsOptions() {
   return (
     <div className="plugin-options">
-      <div className="field">
-        <Label.Root htmlFor={`${uid}-c-reason`}>Reason</Label.Root>
-        <input id={`${uid}-c-reason`} value={choices.core_dumps.reason} maxLength={CORE_DUMPS_REASON_MAX}
-          placeholder="e.g. Ticket 1234: view pod restarted after a crash"
-          onChange={(e) => onChoices({ ...choices, core_dumps: { reason: e.target.value } })}
-          aria-invalid={!!error} aria-describedby={`${uid}-c-hint`} />
-        {error && <div className="error-text" role="alert">{error}</div>}
-        <div className="hint" id={`${uid}-c-hint`}>
-          Core dumps are process memory and can contain patient data. The reason goes in the audit log.
-          Binary dumps can't be masked, so only an unmasked export includes them.
-        </div>
+      <div className="hint">
+        Core dumps are process memory and can contain patient data.
+        Binary dumps can't be masked, so only an unmasked export includes them.
       </div>
     </div>
   );
