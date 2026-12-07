@@ -10,7 +10,7 @@ HTTP surface for log acquisition (SCRUM-43). Mounted at /api/sources.
 """
 import shutil
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -286,12 +286,19 @@ def generate_cms_snap(req: CmsGenerateRequest, db: Session = Depends(get_db), us
         raise _cms_refused(db, user, 409, "The CMS is not set up. Set CMS_BASE_URL first.", window)
     if not settings.cms_generate_enabled:
         raise _cms_refused(db, user, 409, "Building CMS snaps is not turned on. It needs approval, then CMS_GENERATE_ENABLED.", window)
+    # The page's "now" is the engineer's laptop clock; the server's can be a little behind it (the lab node was
+    # 2 minutes behind). An end time ahead of the server's clock by no more than the skew allowance is pulled back
+    # to the server's now; anything further ahead is really in the future and is refused.
+    now = datetime.utcnow()
+    if now < until <= now + timedelta(seconds=settings.cms_generate_clock_skew_seconds):
+        until = now.replace(microsecond=0)
+        window += f" sent_end={until.isoformat()}"      # the audit row shows both the requested end and the one sent
     if until <= since:
         raise _cms_refused(db, user, 422, "The end time must be after the start time.", window)
     limit = settings.cms_generate_max_window_minutes
     if (until - since).total_seconds() > limit * 60:
         raise _cms_refused(db, user, 422, f"Choose a window of at most {limit} minutes; longer snaps get very large.", window)
-    if until > datetime.utcnow():
+    if until > now:
         raise _cms_refused(db, user, 422, "The end time is in the future.", window)
     try:
         earliest = CmsClient(settings.cms_base_url, timeout=10).earliest()

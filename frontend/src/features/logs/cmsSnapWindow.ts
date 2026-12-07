@@ -1,13 +1,19 @@
 // The time range a run collects logs for can be a day; a CMS snap is capped (it gets very large), so the
 // snap covers the END of the range. Pure, so it can be tested; the server applies the same limits.
 
+/** How long before now the newest snappable log is. Keep in step with the wording in cms_client.py. */
+export const SETTLE_MINUTES = 30;
+
 export interface SnapWindow { since: Date; until: Date; clamped: boolean }
 
 /** The part of [since, until] a snap will cover, or a reason there is none. */
 export function snapWindow(
   since: Date, until: Date, maxMinutes: number, earliest: string | null, now: Date = new Date(),
 ): { ok: true; window: SnapWindow } | { ok: false; reason: string } {
-  const end = until > now ? now : until;
+  // The CMS has no log files for roughly the last 10 minutes (it answers 404 CMS_1011); a window ending 30 minutes
+  // ago worked on the lab. So a range that runs up to "now" gets a snap that ends 30 minutes earlier.
+  const newest = new Date(now.getTime() - SETTLE_MINUTES * 60_000);
+  const end = until > newest ? newest : until;
   let start = since;
   const limit = new Date(end.getTime() - maxMinutes * 60_000);
   if (start < limit) start = limit;
