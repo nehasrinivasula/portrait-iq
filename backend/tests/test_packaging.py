@@ -1048,3 +1048,94 @@ def test_the_cms_delete_shows_in_the_audit_page(env, tmp_path, monkeypatch):
     client, _ = env
     actions = [a["action"] for a in client.get("/api/audit").json()["items"]]
     assert "cms_snap_deleted" in actions
+
+
+# --- the text inside a CMS snap is scanned, and masked when the export is masked --------------------------------
+
+def _snap_zip(members: dict[str, bytes]) -> bytes:
+    import gzip as _gzip
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, data in members.items():
+            z.writestr(name, _gzip.compress(data) if name.endswith(".gz") else data)
+    return buf.getvalue()
+
+
+def _snap_export(env, tmp_path, monkeypatch, members, *, mask, built=True, snap_bytes=None):
+    """Export imported logs with a fake CMS holding one real snap; returns (zip, report, deleted names, warnings)."""
+    import json as _json
+    from app.models import BackgroundTask
+    client, seed = env
+    _import_unassigned(seed, tmp_path)
+    monkeypatch.setattr("app.config.settings.cms_base_url", "http://cms.invalid")
+    monkeypatch.setattr("app.config.settings.cms_generate_enabled", True)
+    if built:
+        seed.add(BackgroundTask(kind="cms_generate", requested_by="tester", status="done", params="{}",
+                                result=_json.dumps({"filename": "mine.zip"})))
+        seed.commit()
+    data = snap_bytes if snap_bytes is not None else _snap_zip(members)
+    deleted: list[str] = []
+
+    class FakeCms:
+        def __init__(self, *_a, **_k): ...
+        def list_snaps(self): return ["mine.zip"]
+        def download(self, name, out):
+            out.parent.mkdir(parents=True, exist_ok=True); out.write_bytes(data); return out
+        def delete(self, name): deleted.append(name)
+
+    monkeypatch.setattr("app.sources.cms_client.CmsClient", FakeCms)
+    assert client.post("/api/jobs/unassigned/package", json={"mask": mask}).status_code == 202
+    zf, report = _unassigned_report(client)
+    return zf, report, deleted, _export_warnings(env)
+
+
+SNAP_LOG = f"16:00:01 host svc ok from 10.1.2.3\n16:00:02 host svc patient ssn {SSN}\n".encode()
+
+
+def _inner(zf, name):
+    import gzip as _gzip
+    outer = zipfile.ZipFile(io.BytesIO(zf.read("system/cms_logs/mine.zip")))
+    data = outer.read(name)
+    return _gzip.decompress(data) if name.endswith(".gz") else data
+
+
+def test_a_masked_export_includes_a_masked_copy_of_the_snap(env, tmp_path, monkeypatch):
+    zf, report, deleted, warnings = _snap_export(env, tmp_path, monkeypatch, {"a.log.gz": SNAP_LOG}, mask=True)
+    assert "system/cms_logs/mine.zip" in zf.namelist()
+    text = _inner(zf, "a.log.gz").decode()
+    assert SSN not in text and "[REDACTED:ssn]" in text and "10.1.2.3" in text
+    entry = next(e for e in report["system"]["files"] if e["tool"] == "cms_logs")
+    assert entry["file"] == "mine.zip/a.log.gz" and entry["scanned"] and entry["flagged_lines"] == 1
+    assert entry["by_category"] == {"ssn": 1} and report["system"]["complete"] is True
+    assert SSN not in json.dumps(report)
+    assert not any(n.startswith("cms_download") for n in zf.namelist())      # the unmasked original is not in the zip
+
+
+def test_a_masked_export_keeps_the_snap_on_the_cms_because_the_copy_is_not_all_of_it(env, tmp_path, monkeypatch):
+    _, _, deleted, _ = _snap_export(env, tmp_path, monkeypatch, {"a.log.gz": SNAP_LOG}, mask=True, built=True)
+    assert deleted == []
+
+
+def test_a_masked_export_leaves_out_a_file_in_the_snap_that_is_not_text(env, tmp_path, monkeypatch):
+    zf, report, _, warnings = _snap_export(env, tmp_path, monkeypatch, {"a.log.gz": SNAP_LOG, "core.bin": b"\x00\x01binary"}, mask=True)
+    outer = zipfile.ZipFile(io.BytesIO(zf.read("system/cms_logs/mine.zip")))
+    assert outer.namelist() == ["a.log.gz"]
+    assert any("core.bin was left out because it could not be masked" in w for w in warnings)
+    assert report["system"]["complete"] is True                         # the omitted file is not in the zip
+
+
+def test_a_masked_export_leaves_out_a_snap_it_cannot_read(env, tmp_path, monkeypatch):
+    zf, _, _, warnings = _snap_export(env, tmp_path, monkeypatch, {}, mask=True, snap_bytes=b"PK not a zip")
+    assert "system/cms_logs/mine.zip" not in zf.namelist()
+    assert any("left out because it could not be masked" in w for w in warnings)
+
+
+def test_an_unmasked_export_keeps_the_snap_as_it_came_scans_it_and_deletes_it_from_the_cms(env, tmp_path, monkeypatch):
+    members = {"a.log.gz": SNAP_LOG}
+    zf, report, deleted, warnings = _snap_export(env, tmp_path, monkeypatch, members, mask=False)
+    assert zf.read("system/cms_logs/mine.zip") == _snap_zip(members)    # byte for byte
+    assert SSN in _inner(zf, "a.log.gz").decode()
+    entry = next(e for e in report["system"]["files"] if e["tool"] == "cms_logs")
+    assert entry["scanned"] and entry["by_category"] == {"ssn": 1}
+    assert deleted == ["mine.zip"]
+    assert any("Masking was turned off" in w for w in warnings)
