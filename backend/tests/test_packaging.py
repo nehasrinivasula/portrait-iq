@@ -848,30 +848,96 @@ def _unassigned_report(client):
     return zf, json.loads(zf.read("privacy/report.json"))
 
 
-def test_pulled_log_export_csvs_are_scanned_and_masked_in_the_system_folder(env, tmp_path):
+def test_pulled_log_export_csvs_are_scanned_and_masked_in_logs_raw(env, tmp_path):
     client, seed = env
     _import_unassigned(seed, tmp_path)
     _pulled_csv(seed, tmp_path)
     assert client.post("/api/jobs/unassigned/package", json={}).status_code == 202
     zf, report = _unassigned_report(client)
-    system = report["system"]
-    assert system["scanned"] is True and system["files_scanned"] == 1
-    assert system["flagged_lines"] == 1 and system["by_category"] == {"ssn": 1}
-    assert system["files"][0]["tool"] == "log_export_csv" and system["complete"] is True
-    assert SSN not in zf.read("system/log_export_csv/pulled.csv").decode()
+    raw = report["raw_logs"]
+    assert raw["scanned"] is True and raw["files_scanned"] == 1
+    assert raw["flagged_lines"] == 1 and raw["by_category"] == {"ssn": 1}
+    assert raw["files"][0]["tool"] == "raw_logs" and raw["complete"] is True
+    assert SSN not in zf.read("logs/raw/pulled.csv").decode()
     assert SSN not in json.dumps(report)
+    assert report["system"]["files_scanned"] == 0               # the original logs are not under system/ any more
 
 
-def test_an_unmasked_export_warns_about_flagged_lines_in_the_system_files(env, tmp_path):
+def test_an_unmasked_export_warns_about_flagged_lines_in_the_original_logs(env, tmp_path):
     client, seed = env
     _import_unassigned(seed, tmp_path)
     _pulled_csv(seed, tmp_path)
     assert client.post("/api/jobs/unassigned/package", json={"mask": False}).status_code == 202
     s = client.get("/api/jobs/unassigned/package").json()
-    assert any("troubleshooting files" in w and "as is" in w for w in s["warnings"])
+    assert any("original log files" in w and "as is" in w for w in s["warnings"])
     zf, report = _unassigned_report(client)
-    assert SSN in zf.read("system/log_export_csv/pulled.csv").decode()
-    assert report["system"]["flagged_lines"] == 1
+    assert SSN in zf.read("logs/raw/pulled.csv").decode()          # byte for byte
+    assert report["raw_logs"]["flagged_lines"] == 1
+
+
+def _acquired(seed, tmp_path, name, job_id, text):
+    path = tmp_path / name
+    path.write_text(text)
+    seed.add(AcquiredFileRecord(source="local", remote_id=name, name=name, status="ingested",
+                                local_path=str(path), job_id=job_id))
+    seed.commit()
+
+
+def test_a_run_export_holds_that_runs_original_log_files_and_no_others(env, tmp_path):
+    client, seed = env
+    _acquired(seed, tmp_path, "mine.csv", "job-1", f"{HEADER}\nline\n")
+    _acquired(seed, tmp_path, "other-run.csv", "job-other", f"{HEADER}\nline\n")
+    _acquired(seed, tmp_path, "imported.csv", None, f"{HEADER}\nline\n")
+    export(client)
+    names = open_zip(client).namelist()
+    assert "logs/raw/mine.csv" in names
+    assert "logs/raw/other-run.csv" not in names and "logs/raw/imported.csv" not in names
+
+
+def test_an_imported_logs_export_holds_only_logs_imported_without_a_run(env, tmp_path):
+    client, seed = env
+    _import_unassigned(seed, tmp_path)
+    _acquired(seed, tmp_path, "mine.csv", "job-1", f"{HEADER}\nline\n")
+    _acquired(seed, tmp_path, "imported.csv", None, f"{HEADER}\nline\n")
+    assert client.post("/api/jobs/unassigned/package", json={}).status_code == 202
+    names = _unassigned_report(client)[0].namelist()
+    assert "logs/raw/imported.csv" in names and "logs/raw/mine.csv" not in names
+
+
+def test_two_original_files_with_the_same_name_both_stay(env, tmp_path):
+    client, seed = env
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    _acquired(seed, tmp_path / "a", "same.csv", "job-1", f"{HEADER}\nfirst\n")
+    _acquired(seed, tmp_path / "b", "same.csv", "job-1", f"{HEADER}\nsecond\n")
+    export(client)
+    zf = open_zip(client)
+    raw = sorted(n for n in zf.namelist() if n.startswith("logs/raw/") and not n.endswith("/"))
+    assert len(raw) == 2 and {zf.read(n).decode().splitlines()[1] for n in raw} == {"first", "second"}
+
+
+def test_a_masked_export_leaves_out_an_original_file_that_is_not_text(env, tmp_path):
+    client, seed = env
+    path = tmp_path / "logs.zip"
+    path.write_bytes(b"PK\x03\x04\x00\x00binary")
+    seed.add(AcquiredFileRecord(source="box", remote_id="z", name="logs.zip", status="acquired",
+                                local_path=str(path), job_id="job-1"))
+    seed.commit()
+    s = export(client)
+    assert "logs/raw/logs.zip" not in open_zip(client).namelist()
+    assert any("logs.zip" in i["item"] for st in s["steps"] for i in st["issues"])
+    s2 = export(client, mask=False)
+    assert "logs/raw/logs.zip" in open_zip(client).namelist()
+    assert any("logs.zip" in w and "could not be scanned" in w for w in s2["warnings"])
+
+
+def test_the_raw_files_are_listed_in_the_logs_summary_and_the_contents(env, tmp_path):
+    client, seed = env
+    _acquired(seed, tmp_path, "mine.csv", "job-1", f"{HEADER}\nline\n")
+    s = export(client)
+    summary = json.loads(open_zip(client).read("logs/summary.json"))
+    assert summary["raw_files"] == [{"file": "mine.csv", "included": True, "not_scanned_reason": None}]
+    assert any(c["path"] == "logs/raw/" and c["files"] == 1 for c in s["contents"])
 
 
 def test_a_cms_snap_is_in_the_zip_but_reported_as_not_scanned(env, tmp_path, monkeypatch):

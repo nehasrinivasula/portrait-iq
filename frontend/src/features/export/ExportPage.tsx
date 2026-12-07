@@ -235,7 +235,9 @@ function Contents({ p, toolName }: { p: Preview; toolName: (t: string) => string
   const system = p.system ?? [];
   return (
     <ul className="export-list">
-      <li><strong>Logs</strong> {p.events ? `${p.events.toLocaleString()} log entries, in the standard format` : "No logs"}</li>
+      <li><strong>Logs</strong> {p.events
+        ? `${p.events.toLocaleString()} log entries in the standard format, plus the original log files. This is every log in this selection, not the filtered view on the Logs page.`
+        : "No logs"}</li>
       {isRun && <li>
         <strong>Diagnostic results</strong>{" "}
         {p.tools.length === 0 ? "This run used no diagnostics" : `${p.tools.length} diagnostic${p.tools.length === 1 ? "" : "s"}`}

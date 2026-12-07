@@ -456,7 +456,7 @@ stable when new logs arrive between pages, which `offset` is not. `total`
 is returned on the first page only.
 
 **Sequences.** `GET /api/logs/sequences` rebuilds request/reply pairs from the
-parsed messages (see `docs/common_log_format.md`) with the same filters, plus
+parsed messages (see `backend/docs/common_log_format.md`) with the same filters, plus
 `state` (`answered`, `nak`, `unanswered`, `pending`, `unexpected`) and
 `command`. It returns counts per state and per-command stats (median and max
 latency) for the whole search, and a page of sequences, newest first. Requests
@@ -472,7 +472,7 @@ PHI/PII in the command, status, component, device and correlation id.
 The parsed fields never hold free text: `command` is a command name or a
 `cmd://` route without digits, and `status` is one word or an HTTP code. Paths,
 response bodies and patient ids on a line are not copied (see
-`docs/common_log_format.md`). With `mask=true`, `/events` masks these fields
+`backend/docs/common_log_format.md`). With `mask=true`, `/events` masks these fields
 too.
 
 Upgrading: these fields are five nullable columns on `normalized_events`
@@ -527,8 +527,9 @@ devices. "Every entry is there" is checked, not assumed:
 - The first page of `/events` has `total`: it equals `events_stored` in the
   report when no filters are used.
 
-**Rejected rows (decided).** Ingest accepts a file if up to 1% of its rows
-cannot be converted, and those rows are not stored. A rejected row is a
+**Rejected rows (decided).** Ingest refuses a file only if more than 95% of its rows
+cannot be converted (`DEFAULT_MAX_REJECT_RATE` in `ingestion/pipeline.py`; the offline sample
+validator uses 1% to catch parser mistakes). Below that the file is stored, and the rejected rows are not. A rejected row is a
 `problem`, so `complete` is `false` and the issue names the file and the count.
 This is on purpose: the requirement is that nothing is silently left out of the
 view, and a field engineer who exports logs for a customer must be told when some

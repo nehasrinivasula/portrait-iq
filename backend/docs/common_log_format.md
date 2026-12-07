@@ -73,8 +73,35 @@ result = ingest_file(path, db, job_id=job.id)   # raises on failure, stores noth
 
 Every row a parser reads becomes an event **or** a counted rejection with a
 reason (`ParseReport.reject_reasons`). `ingest_file` fails a file if more than
-1% of its rows were rejected. Unknown severity strings are kept as `INFO` and
+95% of its rows were rejected (`DEFAULT_MAX_REJECT_RATE`; the offline sample
+validator uses 1% instead, to catch parser mistakes). Rejected rows are counted
+with their reasons but their text is not stored. Unknown severity strings are kept as `INFO` and
 recorded in `ParseReport.warnings`.
+
+## What standardizing drops
+
+The normalized event is a smaller shape than the raw Portrait CSV. The message text
+(`description`) is kept verbatim, and every event keeps its source file and line. These
+are not kept:
+
+| Raw (Portrait CSV) | What the store keeps |
+|---|---|
+| `processCounter`, `concentrationCounter` | Nothing (never read) |
+| `sourceUUID` | Not in events |
+| `hostName` / `friendlyName` | One of them, in `device_id` (`friendlyName`, or `hostName` when it is blank or `unsetFriendlyName`) |
+| `processInfo` (`name[pid:thread]`) | The name only |
+| `sourceInfo` (`pkg.Class:478`) | The class name as `component`; package path and line number dropped |
+| `logLevel` | DEBUG, INFO, WARN or ERROR. CRITICAL and FATAL become ERROR, TRACE and VERBOSE become DEBUG, NOTICE becomes INFO, an unknown level becomes INFO |
+| `timeStampAndOffset` | UTC; the original offset is lost, and digits beyond microseconds are cut (Kubernetes nanoseconds) |
+| Blank fields | `null`, so "empty" and "missing" look the same |
+
+Rows that are rejected (wrong field count, bad or zone-less timestamp, CSV error, Kubernetes
+lines with no timestamp) are counted, not stored.
+
+Because of this, an export keeps the **original log files** as well: `logs/raw/` holds
+each file the events were read from, exactly as it was pulled or imported (masked when
+the export is masked; see `packaging/service.py`, `_add_raw_logs`). `logs/events.jsonl`
+is the standardized view and cannot rebuild the raw CSV.
 
 ## Adding a new source
 

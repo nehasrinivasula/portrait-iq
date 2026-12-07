@@ -488,6 +488,7 @@ def _step_check(ctx: _Ctx, step: Step) -> None:
         # claims a scan that did not happen.
         "tools": {"scanned": False, "reason": "The diagnostic results were not scanned (that step did not run)."},
         "system": {"scanned": False, "reason": "The troubleshooting files were not scanned (that step did not run)."},
+        "raw_logs": {"scanned": False, "reason": "The original log files were not scanned (that step did not run)."},
     }
     _write_json(ctx.work / "privacy" / "report.json", ctx.report)
     ctx.status.contents.append(ContentEntry("privacy/report.json", "PHI / PII scan report", files=1))
@@ -520,24 +521,61 @@ def _step_logs(ctx: _Ctx, step: Step) -> None:
         one = store.collection_summary(ctx.db, ctx.scope)
         sets = [one] if one else []
     files = [f for x in sets for f in x.files]
+    raw = _add_raw_logs(ctx, step)
     _write_json(ctx.work / "logs" / "summary.json", {
         "events": n,
+        "raw_files": [{"file": e["file"], "included": e["included"], "not_scanned_reason": e["not_scanned_reason"]} for e in raw],
         "sets": [{
             "id": x.job_id, "events": x.events_stored, "by_source": x.by_source, "by_severity": x.by_severity,
             "files": [asdict(f) for f in x.files], "issues": [asdict(i) for i in x.issues],
         } for x in sets],
     })
-    ctx.status.contents.append(ContentEntry("logs/", "Standardized log entries and a per-file summary",
+    ctx.status.contents.append(ContentEntry("logs/", "Every log entry in the selection (not the Logs page filter) in the standard format, and a per-file summary",
                                             files=2, events=n, masked=masked))
+    kept = sum(1 for e in raw if e["included"])
+    if raw:
+        ctx.status.contents.append(ContentEntry(
+            "logs/raw/", "The original log files, as they were pulled or imported (standardizing drops some columns and original values)",
+            files=kept, masked=masked))
     if not n:
         step.detail = "No logs. The logs folder is in the zip, empty."
         return
     step.detail = f"{n:,} log entries from {len(files)} file{'s' if len(files) != 1 else ''}"
     step.detail += f"; {flagged:,} masked." if masked else "; not masked."
+    step.detail += f" {kept} original file{'s' if kept != 1 else ''} kept in logs/raw/."
     if not masked and ctx.readiness and ctx.readiness.flagged_events:
         w = f"Masking was turned off: {ctx.readiness.flagged_events:,} log entries with PHI / PII are in the zip as is."
         step.issues.append(Issue("Masking", w))
         ctx.status.warnings.append(w)
+
+
+def _add_raw_logs(ctx: _Ctx, step: Step) -> list[dict]:
+    """Copy the original log files into logs/raw/, scanned like every other file in the zip (counts only in the
+    report; with masking on, personal data is masked and a file that cannot be read as text is left out)."""
+    entries: list[dict] = []
+    raw_dir = ctx.work / "logs" / "raw"
+    used: set[str] = set()
+    for rec, src in _raw_log_files(ctx.db, ctx.scope, ctx.job):
+        name = src.name if src.name not in used else f"{rec.id}-{src.name}"
+        used.add(name)
+        ok, scan = _scan_artifact(src, raw_dir / name, ctx.status.masked)
+        entries.append(_file_entry("raw_logs", name, scan, ok))
+    for e in entries:
+        if e["included"] and not e["scanned"]:
+            w = f"logs/raw/{e['file']} is in the zip but could not be scanned for PHI / PII ({e['not_scanned_reason']})."
+            step.issues.append(Issue(f"Original log: {e['file']}", w))
+            ctx.status.warnings.append(w)
+        elif not e["included"]:
+            step.issues.append(Issue(f"Original log: {e['file']}", "Left out: it could not be read as text, so it cannot be masked. "
+                                                                    "Export with masking off to include it."))
+    report = _files_report(entries)
+    ctx.report["raw_logs"] = report
+    _write_json(ctx.work / "privacy" / "report.json", ctx.report)
+    if report["flagged_lines"] and not ctx.status.masked:
+        w = f"Masking was turned off: {report['flagged_lines']:,} line(s) in the original log files with PHI / PII are in the zip as is."
+        step.issues.append(Issue("Masking", w))
+        ctx.status.warnings.append(w)
+    return entries
 
 
 def _inside(path: Path, root: Path) -> bool:
@@ -778,8 +816,6 @@ SYSTEM_ITEMS: list[tuple[str, str, str]] = [
     ("wireshark_pcap", "Wireshark saved *.pcap",
      "Included when the run's packet-capture tool produced one and the export is unmasked (a capture "
      "cannot be masked); hand-saved captures need an upload linked to the run."),
-    ("log_export_csv", "Log Export API logs (CSV)",
-     "Included from CSVs already pulled from the Log Export API; needs a live pull (port 9200) when none exist."),
     ("cms_logs", "CMS logs via API",
      "CMS_BASE_URL set and the server reachable (and its auth, if any, which is not known yet). "
      "Downloads the newest existing snap (a zip); it cannot be masked, so export with masking off. "
@@ -869,13 +905,18 @@ def _run_files(job: Optional[Job]) -> list[tuple[str, Path]]:
     return [(t, p) for t, p in found if _inside(p, root) and p.is_file()]
 
 
-def _csv_sources(db: Session, job: Optional[Job]) -> list[Path]:
-    """Log Export CSVs already pulled. They carry no run id, so only imported / all exports hold them."""
+def _raw_log_files(db: Session, scope: str, job: Optional[Job]) -> list[tuple[AcquiredFileRecord, Path]]:
+    """The original log files the events were read from, still on disk: a run's own pulls, the imported ones, or
+    every file for an all-logs / set export. Normalizing drops some columns and original values, so the zip keeps
+    the files as they came."""
+    q = select(AcquiredFileRecord).where(AcquiredFileRecord.status.in_(("acquired", "ingested")),
+                                         AcquiredFileRecord.local_path.is_not(None))
     if job is not None:
-        return []
-    rows = db.scalars(select(AcquiredFileRecord).where(
-        AcquiredFileRecord.source == "axone", AcquiredFileRecord.status.in_(("acquired", "ingested")))).all()
-    return [p for p in (Path(r.local_path) for r in rows if r.local_path) if p.is_file()]
+        q = q.where(AcquiredFileRecord.job_id == job.id)
+    elif scope == UNASSIGNED:
+        q = q.where(AcquiredFileRecord.job_id.is_(None))
+    out = [(r, Path(r.local_path)) for r in db.scalars(q.order_by(AcquiredFileRecord.id)).all()]
+    return [(r, p) for r, p in out if p.is_file()]
 
 
 def system_preview(db: Session, job: Optional[Job]) -> list[dict]:
@@ -884,7 +925,7 @@ def system_preview(db: Session, job: Optional[Job]) -> list[dict]:
     from app.config import settings
     files = _run_files(job)
     have = {k: any(match(t, p) for t, p in files) for k, match in FROM_TOOLS.items()}
-    have.update(log_export_csv=bool(_csv_sources(db, job)), cms_logs=bool(settings.cms_base_url))
+    have.update(cms_logs=bool(settings.cms_base_url))
     return [{"key": k, "label": label, "available": have.get(k, False),
              "needed": None if have.get(k) else needed} for k, label, needed in SYSTEM_ITEMS]
 
@@ -898,11 +939,6 @@ def _step_system(ctx: _Ctx, step: Step) -> None:
     for k, match in FROM_TOOLS.items():
         got[k] = sorted(f"tools/{r.as_posix()}" for r in in_zip if len(r.parts) > 1 and match(r.parts[0], r))
     scans: list[dict] = []
-    for src in _csv_sources(ctx.db, ctx.job):
-        ok, scan = _scan_artifact(src, sys_dir / "log_export_csv" / src.name, ctx.status.masked)
-        scans.append(_file_entry("log_export_csv", src.name, scan, ok))
-        if ok:
-            got["log_export_csv"].append(f"system/log_export_csv/{src.name}")
     _add_cms_snap(ctx, sys_dir, got, step, scans)
     for e in scans:
         if e["included"] and not e["scanned"]:
