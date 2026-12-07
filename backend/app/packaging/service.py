@@ -667,9 +667,9 @@ def _files_report(entries: list[dict], results_scan: Optional[ArtifactScan] = No
         **({"results_json": {"flagged_lines": results_scan.flagged_lines,
                              "network_identifier_lines": results_scan.network_lines}} if has_results else {}),
         "files": entries,
-        "limits": ["Only text can be scanned: packet captures (pcap payloads), archives (a CMS snap is a zip) and "
-                   "other binary files are not, so an unmasked export that includes one may hold patient data "
-                   "this report cannot see."],
+        "limits": ["Only text can be scanned: packet captures (pcap payloads), archives and other binary files are "
+                   "not (the text files inside a CMS snap are), so an unmasked export that includes one may hold "
+                   "patient data this report cannot see."],
     }
 
 
@@ -782,7 +782,8 @@ SYSTEM_ITEMS: list[tuple[str, str, str]] = [
      "Included from CSVs already pulled from the Log Export API; needs a live pull (port 9200) when none exist."),
     ("cms_logs", "CMS logs via API",
      "CMS_BASE_URL set and the server reachable (and its auth, if any, which is not known yet). "
-     "Downloads the newest existing snap (a zip); it cannot be masked, so export with masking off. "
+     "Downloads the newest existing snap (a zip of hourly log files). Its text is scanned; a masked export masks "
+     "personal data in it, and an unmasked export includes it as it came. "
      "A snap can be built on the CMS from the Run page (the 'Also build a CMS log snap' option) when that is turned on."),
     ("prometheus", "Prometheus databases",
      "Run the Prometheus TSDB export tool. The archive cannot be masked, so only an unmasked export includes it."),
@@ -795,15 +796,16 @@ SYSTEM_ITEMS: list[tuple[str, str, str]] = [
 
 
 def _add_cms_snap(ctx: _Ctx, sys_dir: Path, got: dict[str, list[str]], step: Step, scans: list[dict]) -> None:
-    """The newest existing CMS snap, if the CMS is configured, reachable and masking is off."""
+    """The newest existing CMS snap, if the CMS is configured and reachable. Its text files are scanned. With
+    masking on, the zip in the export is a masked copy (personal data replaced; a file that is not text is left
+    out); with masking off it is the snap as it came."""
     from app.config import settings
+    from app.packaging.snapzip import SnapRefused, scan_zip
     from app.sources.base import SourceError
     from app.sources.cms_client import CmsClient, newest
     if not settings.cms_base_url:
         return
-    if ctx.status.masked:
-        step.issues.append(Issue("CMS logs", "Left out: a snap (zip) cannot be masked. Export with masking off to include it."))
-        return
+    masked = ctx.status.masked
     try:
         client = CmsClient(settings.cms_base_url, timeout=settings.axone_timeout_seconds)
         snaps = client.list_snaps()
@@ -811,15 +813,41 @@ def _add_cms_snap(ctx: _Ctx, sys_dir: Path, got: dict[str, list[str]], step: Ste
             step.issues.append(Issue("CMS logs", "The CMS has no snaps yet; one must be generated there first."))
             return
         snap = newest(snaps)
-        client.download(snap, sys_dir / "cms_logs" / snap)
-        got["cms_logs"].append(f"system/cms_logs/{snap}")
-        # The snap is in the export zip as it came (masking is off) and the scanner cannot read inside it.
-        scans.append(_file_entry("cms_logs", snap,
-                                 ArtifactScan(reason="archive (zip): its contents are not scanned"), True))
-        # Not before the zip exists: if the zip step fails, the snap on the CMS is the only copy.
-        ctx.after_zip.append(lambda: _delete_built_snap(ctx, client, snap))
+        final = sys_dir / "cms_logs" / snap
+        # A masked export downloads the original outside the zip's folders, so an unmasked copy is never in the export.
+        original = ctx.work / "cms_download" / snap if masked else final
+        client.download(snap, original)
     except SourceError as e:
         step.issues.append(Issue("CMS logs", str(e)))
+        return
+    try:
+        try:
+            result = scan_zip(original, final if masked else None, masked=masked, new_scan=ArtifactScan)
+        except SnapRefused as e:
+            if masked:
+                step.issues.append(Issue("CMS logs", f"Left out: {e} Export with masking off to include it."))
+                ctx.status.warnings.append(f"CMS logs: the snap was left out because it could not be masked ({e})")
+                return
+            scans.append(_file_entry("cms_logs", snap, ArtifactScan(reason=str(e)), True))       # kept as it came
+        else:
+            for m in result.members:
+                scans.append(_file_entry("cms_logs", f"{snap}/{m.name}", m.scan, m.included))
+                if masked and not m.included:
+                    step.issues.append(Issue(f"CMS logs: {m.name}", "Left out: only text files can be masked. "
+                                                                    "Export with masking off to include it."))
+                    ctx.status.warnings.append(f"CMS logs: {m.name} was left out because it could not be masked.")
+        got["cms_logs"].append(f"system/cms_logs/{snap}")
+        # A snap this app built is deleted from the CMS once an export holds it (masked or not), and not before the
+        # zip exists: if the zip step fails, the snap on the CMS is the only copy. A snap that was left out of this
+        # export (refused above) is not deleted: nothing else has it.
+        ctx.after_zip.append(lambda: _delete_built_snap(ctx, client, snap))
+    finally:
+        if masked:
+            original.unlink(missing_ok=True)
+            try:
+                original.parent.rmdir()          # the scratch folder must not be left in the export
+            except OSError:
+                pass
 
 
 def _run_after_zip(ctx: _Ctx) -> None:

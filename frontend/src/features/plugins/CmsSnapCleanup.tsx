@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ApiError } from "../../api";
 import { cleanupCmsSnaps } from "../logs/logsApi";
+import { SNAP_FATE } from "../logs/cmsSnapWindow";
 
 interface Props {
   /** Snaps this app built that are still on the CMS. */
@@ -9,7 +10,7 @@ interface Props {
   onDone: () => void;
 }
 
-/** Shown when snaps this app built are still on the CMS (a masked export, or a newer snap, leaves them there). */
+/** Shown when snaps this app built are still on the CMS (an export that left one out, or a newer snap, leaves them there). */
 export default function CmsSnapCleanup({ built, onDone }: Props) {
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -38,7 +39,7 @@ export default function CmsSnapCleanup({ built, onDone }: Props) {
     <div className="cms-option cms-cleanup" role="group" aria-label="CMS snaps left on the CMS">
       {n > 0 && <p className="muted">
         {n} snap{n === 1 ? "" : "s"} built by this app {n === 1 ? "is" : "are"} still on the CMS (about 63 MB per 5 minutes each).
-        A masked export leaves {n === 1 ? "it" : "them"} there.
+        An export that did not include {n === 1 ? "it" : "them"} leaves {n === 1 ? "it" : "them"} there. {SNAP_FATE}
       </p>}
       {n > 0 && (confirm ? (
         <span className="confirm-inline">
