@@ -377,7 +377,7 @@ def start_set(db: Session, run_ids: list[str], *, masked: bool, requested_by: st
     return status
 
 
-def build(db: Session, export_id: str) -> PackageStatus:
+def build(db: Session, export_id: str, session_id: Optional[str] = None) -> PackageStatus:
     """Run every step for an export start() or start_set() recorded. Never raises:
     the outcome, and any error, are in the saved status."""
     status = load_status_unchecked(export_id)
@@ -388,7 +388,7 @@ def build(db: Session, export_id: str) -> PackageStatus:
         if not status.runs:
             for name in SECTIONS:
                 (work / name).mkdir(parents=True, exist_ok=True)
-        ctx = _Ctx(db=db, scope=job_id, job=find_job(db, job_id), work=work, status=status)
+        ctx = _Ctx(db=db, scope=job_id, job=find_job(db, job_id), work=work, status=status, session_id=session_id)
         for step in status.steps:
             if step.id == "zip":
                 continue
@@ -401,6 +401,7 @@ def build(db: Session, export_id: str) -> PackageStatus:
         zip_step = next(s for s in status.steps if s.id == "zip")
         _run_step(ctx, zip_step, _write_zip, fatal=True)
         status.state = "ready"
+        _run_after_zip(ctx)
     except _Fatal as e:
         status.state, status.error = "failed", str(e)
     except Exception as e:  # noqa: BLE001  the status must always end, whatever happened
@@ -441,6 +442,9 @@ class _Ctx:
     readiness: Optional[Readiness] = None
     persist: bool = True       # False for a run inside a set: only the set's status is saved
     report: dict = field(default_factory=dict)   # privacy/report.json; the tools and system steps add sections
+    # Things to do only once the zip is written (e.g. removing a CMS snap from the CMS). Shared with a set's runs.
+    after_zip: list = field(default_factory=list)
+    session_id: Optional[str] = None   # the login session that asked for the export, for audit rows
 
 
 def _run_step(ctx: _Ctx, step: Step, func, *, fatal: bool = False) -> None:
@@ -663,7 +667,7 @@ def _files_report(entries: list[dict], results_scan: Optional[ArtifactScan] = No
         **({"results_json": {"flagged_lines": results_scan.flagged_lines,
                              "network_identifier_lines": results_scan.network_lines}} if has_results else {}),
         "files": entries,
-        "limits": ["Only text can be scanned: packet captures (pcap payloads), archives (a CMS snap is a tar) and "
+        "limits": ["Only text can be scanned: packet captures (pcap payloads), archives (a CMS snap is a zip) and "
                    "other binary files are not, so an unmasked export that includes one may hold patient data "
                    "this report cannot see."],
     }
@@ -778,7 +782,8 @@ SYSTEM_ITEMS: list[tuple[str, str, str]] = [
      "Included from CSVs already pulled from the Log Export API; needs a live pull (port 9200) when none exist."),
     ("cms_logs", "CMS logs via API",
      "CMS_BASE_URL set and the server reachable (and its auth, if any, which is not known yet). "
-     "Downloads the newest existing snap as a tar; a tar cannot be masked, so export with masking off."),
+     "Downloads the newest existing snap (a zip); it cannot be masked, so export with masking off. "
+     "A snap can be built on the CMS from the Export page when that is turned on."),
     ("prometheus", "Prometheus databases",
      "Run the Prometheus TSDB export tool. The archive cannot be masked, so only an unmasked export includes it."),
     ("core_dumps", "Core Dump folder files",
@@ -793,11 +798,11 @@ def _add_cms_snap(ctx: _Ctx, sys_dir: Path, got: dict[str, list[str]], step: Ste
     """The newest existing CMS snap, if the CMS is configured, reachable and masking is off."""
     from app.config import settings
     from app.sources.base import SourceError
-    from app.sources.cms_client import CmsClient
+    from app.sources.cms_client import CmsClient, newest
     if not settings.cms_base_url:
         return
     if ctx.status.masked:
-        step.issues.append(Issue("CMS logs", "Left out: a tar cannot be masked. Export with masking off to include it."))
+        step.issues.append(Issue("CMS logs", "Left out: a snap (zip) cannot be masked. Export with masking off to include it."))
         return
     try:
         client = CmsClient(settings.cms_base_url, timeout=settings.axone_timeout_seconds)
@@ -805,13 +810,43 @@ def _add_cms_snap(ctx: _Ctx, sys_dir: Path, got: dict[str, list[str]], step: Ste
         if not snaps:
             step.issues.append(Issue("CMS logs", "The CMS has no snaps yet; one must be generated there first."))
             return
-        client.download(snaps[-1], sys_dir / "cms_logs" / snaps[-1])
-        got["cms_logs"].append(f"system/cms_logs/{snaps[-1]}")
-        # The tar is in the zip as it came (masking is off) and the scanner cannot read inside it.
-        scans.append(_file_entry("cms_logs", snaps[-1],
-                                 ArtifactScan(reason="archive (tar): its contents are not scanned"), True))
+        snap = newest(snaps)
+        client.download(snap, sys_dir / "cms_logs" / snap)
+        got["cms_logs"].append(f"system/cms_logs/{snap}")
+        # The snap is in the export zip as it came (masking is off) and the scanner cannot read inside it.
+        scans.append(_file_entry("cms_logs", snap,
+                                 ArtifactScan(reason="archive (zip): its contents are not scanned"), True))
+        # Not before the zip exists: if the zip step fails, the snap on the CMS is the only copy.
+        ctx.after_zip.append(lambda: _delete_built_snap(ctx, client, snap))
     except SourceError as e:
         step.issues.append(Issue("CMS logs", str(e)))
+
+
+def _run_after_zip(ctx: _Ctx) -> None:
+    """Run what was waiting for the zip. Never raises: the export is already ready, so a problem is a warning."""
+    for action in ctx.after_zip:
+        try:
+            action()
+        except Exception:  # noqa: BLE001
+            log.exception("package %s: a step after the zip failed", ctx.scope)
+    ctx.after_zip.clear()
+    _save(ctx.status)
+
+
+def _delete_built_snap(ctx: _Ctx, client, snap: str) -> None:
+    """A snap this app built is removed from the CMS once it is in the export, so snaps do not pile up on a live
+    GE service. Only a snap whose name a finished cms_generate task recorded is ever deleted; one somebody else
+    made is left alone. A failed delete is a warning on the finished export, never a failed export."""
+    from app.config import settings
+    from app.sources.base import SourceError
+    from app.sources.cms_snaps import built_snap_names, delete_built_snap
+    if not settings.cms_generate_enabled or snap not in built_snap_names(ctx.db):
+        return
+    try:
+        delete_built_snap(ctx.db, client, snap, actor=ctx.status.requested_by,
+                          session_id=ctx.session_id, via="export")
+    except SourceError as e:
+        ctx.status.warnings.append(f"The CMS snap is in the export, but it could not be deleted from the CMS: {e}")
 
 
 # Troubleshooting items a run's own tools produce: key -> does this (tool, file) count.
@@ -1010,7 +1045,8 @@ def _step_run(ctx: _Ctx, step: Step) -> None:
                         requested_by=ctx.status.requested_by, started_at=ctx.status.started_at,
                         run_status=job.status,
                         steps=[Step(i, label) for i, label in STEPS if i != "zip"])
-    sub_ctx = _Ctx(db=ctx.db, scope=job.id, job=job, work=work, status=sub, persist=False)
+    sub_ctx = _Ctx(db=ctx.db, scope=job.id, job=job, work=work, status=sub, persist=False, after_zip=ctx.after_zip,
+                   session_id=ctx.session_id)
     for s in sub.steps:
         _run_step(sub_ctx, s, _STEP_FUNCS[s.id])
     step.label = f"Adding run {folder}"

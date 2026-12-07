@@ -70,3 +70,28 @@ def run_privacy_scan(db: Session, task: BackgroundTask, progress) -> tuple[dict,
     log_action(db, task.requested_by, "logs_privacy_scan", detail=f"job={label} scanned={n}",
                session_id=task.session_id)
     return {"scanned": n}, None
+
+
+def run_cms_generate(db: Session, task: BackgroundTask, progress) -> tuple[dict, None]:
+    """Ask the CMS to build a log snap for a window, then wait for it to appear. The snap stays on the CMS; an
+    export downloads it from there. This writes to a live GE service, so it re-checks the switch the route checked."""
+    from app.audit import log_action
+    from app.config import settings
+    from app.sources.base import SourceError
+    from app.sources.cms_client import CmsClient
+
+    p = task_params(task)
+    if not settings.cms_base_url or not settings.cms_generate_enabled:
+        raise SourceError("Generating CMS snaps is not turned on.")
+    start, end = datetime.fromisoformat(p["since"]), datetime.fromisoformat(p["until"])
+    window = f"{p['since']} to {p['until']}"
+    client = CmsClient(settings.cms_base_url, timeout=settings.axone_timeout_seconds)
+    progress(0, None, "Asking the CMS to build the snap")
+    log_action(db, task.requested_by, "cms_snap_generate_request", detail=f"window={window}", session_id=task.session_id)
+    db.commit()
+    name = client.generate(start, end)
+    total = int(settings.cms_generate_wait_seconds)
+    progress(0, total, "Waiting for the CMS to finish the snap")
+    client.wait_for(name, timeout_s=total, on_wait=lambda waited: progress(int(waited), total, "Waiting for the CMS to finish the snap"))
+    log_action(db, task.requested_by, "cms_snap_generated", detail=f"window={window} snap={name}", session_id=task.session_id)
+    return {"filename": name, "since": p["since"], "until": p["until"]}, None

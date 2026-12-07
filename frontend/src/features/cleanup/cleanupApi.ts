@@ -103,3 +103,33 @@ export function outcomeSummary(outcomes: CleanupOutcome[]): string {
   ].filter(Boolean);
   return parts.length ? `${parts.join(", ")}.` : "Nothing changed.";
 }
+
+// CMS snaps at sign-out ---------------------------------------------------------
+
+/** The warning shown in the sign-out dialog when snaps this app built are still on the CMS. */
+export function snapWarning(n: number): { title: string; body: string } {
+  const one = n === 1;
+  return {
+    title: `${n} CMS log snap${one ? "" : "s"} built by this app ${one ? "is" : "are"} still on the CMS`,
+    body: `About 63 MB per 5 minutes each. If you keep ${one ? "it" : "them"}, ${one ? "it stays" : "they stay"} on the customer system until `
+      + `you delete ${one ? "it" : "them"} with the Run page's cleanup button or someone deletes ${one ? "it" : "them"} there. `
+      + `This app remembers ${one ? "its" : "their"} file name${one ? "" : "s"} (and nothing else) after you sign out.`,
+  };
+}
+
+export interface SnapDeleteResult { deleted: string[]; failed: string[]; problem: string | null }
+
+/** Delete the snaps, then sign out only if every one is gone. On a partial failure nothing signs out and the
+ *  snaps that are left are returned so the dialog can show them. */
+export async function deleteSnapsThenSignOut(
+  deleteSnaps: () => Promise<SnapDeleteResult>,
+  signOut: () => void,
+): Promise<{ signedOut: boolean; left: string[]; message: string | null }> {
+  const r = await deleteSnaps();
+  if (r.failed.length) {
+    return { signedOut: false, left: r.failed,
+      message: `Deleted ${r.deleted.length}; ${r.failed.length} could not be deleted. ${r.problem ?? ""}`.trim() };
+  }
+  signOut();
+  return { signedOut: true, left: [], message: null };
+}

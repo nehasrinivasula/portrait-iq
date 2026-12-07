@@ -78,6 +78,10 @@ spec:
               value: /data/jobs
             - name: UPLOAD_DIR
               value: /data/uploads
+            # File names (only) of CMS snaps this app built, kept across a session wipe so they can still be
+            # cleaned up after a sign-out or restart. On the data volume, outside every folder the wipe empties.
+            - name: CMS_LEFT_SNAPS_FILE
+              value: /data/cms_left_snaps.json
             # Pulled and imported logs are staged here before ingestion (SCRUM-43).
             - name: STAGING_DIR
               value: /data/staging
@@ -109,6 +113,13 @@ spec:
             # Dumps can hold patient data: needs the mentors' approval.
             - name: CORE_DUMPS_ENABLED
               value: "__CORE_DUMPS__"
+            # CMS log snaps (axone-compute-management in GE's compute namespace). Empty
+            # CMS_BASE_URL leaves the CMS off. Listing/downloading snaps is read-only;
+            # building one writes to the live CMS, so CMS_GENERATE_ENABLED needs approval.
+            - name: CMS_BASE_URL
+              value: "__CMS_BASE_URL__"
+            - name: CMS_GENERATE_ENABLED
+              value: "__CMS_GENERATE__"
             # TSDB viewer (SCRUM-131): off unless TSDB_VIEWER = true in
             # deploy/lab.mk. When on, viewing an exported prometheus_tsdb archive
             # launches a short-lived Prometheus + Grafana pod (images imported by

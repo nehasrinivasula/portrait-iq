@@ -15,7 +15,7 @@ router = APIRouter()
 
 class TaskOut(BaseModel):
     id: str
-    kind: Literal["acquire", "privacy_scan", "noop"]
+    kind: Literal["acquire", "privacy_scan", "cms_generate", "noop"]
     status: Literal["queued", "running", "done", "failed", "interrupted"]
     stage: Optional[str] = None
     done: int = 0
@@ -34,7 +34,7 @@ def task_out(t: BackgroundTask) -> TaskOut:
 
 
 @router.get("", response_model=list[TaskOut])
-def list_background_tasks(active: bool = False, kind: Optional[Literal["acquire", "privacy_scan"]] = Query(None),
+def list_background_tasks(active: bool = False, kind: Optional[Literal["acquire", "privacy_scan", "cms_generate"]] = Query(None),
                           db: Session = Depends(get_db), user: User = Depends(get_unlocked_user)):
     """Recent tasks, newest first; active=true only those still queued or running. The page uses this to pick
     up a scan or pull again after a reload."""

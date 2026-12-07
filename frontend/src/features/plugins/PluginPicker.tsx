@@ -4,7 +4,9 @@ import * as Label from "@radix-ui/react-label";
 import { useSearchParams } from "react-router-dom";
 import { ApiError } from "../../api";
 import type { TaskProgress } from "../tasks/tasksApi";
-import { acquireCmsForJob, acquireForJob, listSources, type AcquisitionResult } from "../logs/logsApi";
+import { acquireCmsForJob, acquireForJob, generateCmsSnap, getCmsStatus, listSources, type AcquisitionResult, type CmsSnapResult, type CmsStatus } from "../logs/logsApi";
+import { estimateSnapMb, snapWindow } from "../logs/cmsSnapWindow";
+import CmsSnapCleanup from "./CmsSnapCleanup";
 import TimeFramePicker from "../logs/TimeFramePicker";
 import { defaultTimeFrame, resolveTimeFrame, toApi } from "../logs/timeframe";
 import { getJobConfiguration, listPlugins, startJob, uploadFile, uploadRtiFile, type Job, type JobConfiguration, type Plugin } from "./api";
@@ -35,7 +37,11 @@ const messageFor = (err: unknown) =>
     : "Something went wrong. Try again.";
 
 export default function PluginPicker({ onStarted, locked }: {
-  onStarted: (job: Job, pullLogs?: (onProgress: TaskProgress) => Promise<AcquisitionResult | AcquisitionResult[]>) => void;
+  onStarted: (
+    job: Job,
+    pullLogs?: (onProgress: TaskProgress) => Promise<AcquisitionResult | AcquisitionResult[]>,
+    buildSnap?: (onProgress: TaskProgress) => Promise<CmsSnapResult>,
+  ) => void;
   /** A run is in progress: the form stays visible but can't start another. */
   locked: boolean;
 }) {
@@ -59,6 +65,8 @@ export default function PluginPicker({ onStarted, locked }: {
   const [logsReason, setLogsReason] = useState<string | null>(null); // why logs can't be collected here
   const [cmsCategory, setCmsCategory] = useState<string | null>(null);
   const [cmsOn, setCmsOn] = useState(false);
+  const [cmsStatus, setCmsStatus] = useState<CmsStatus | null>(null);
+  const [snapOn, setSnapOn] = useState(false);
   const [frame, setFrame] = useState(defaultTimeFrame);
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -109,7 +117,9 @@ export default function PluginPicker({ onStarted, locked }: {
         setCmsCategory(category ?? null);
       })
       .catch(() => { setLogsReason("Couldn't check the log sources."); setLogsOn(false); });
+    getCmsStatus().then(setCmsStatus).catch(() => undefined);   // no CMS info: the snap option just isn't offered
   }, []);
+  const refreshCms = () => { getCmsStatus().then(setCmsStatus).catch(() => undefined); };
 
   // Start pressed with problems: put the cursor in the first field that needs fixing.
   useEffect(() => {
@@ -142,6 +152,12 @@ export default function PluginPicker({ onStarted, locked }: {
   ] : [];
   const fieldErrors = useMemo(() => validateChoices(selected, choices), [selected, choices]);
   const window = useMemo(() => resolveTimeFrame(frame), [frame]);
+  // A CMS snap is capped in length, so it covers the end of the chosen time range.
+  const snapOffered = !!cmsStatus?.generate_enabled && cmsStatus.reachable === true;
+  const snapPlan = useMemo(
+    () => (snapOffered && window.ok && cmsStatus ? snapWindow(window.since, window.until, cmsStatus.max_window_minutes, cmsStatus.earliest) : null),
+    [snapOffered, window, cmsStatus],
+  );
   const nothingToDo = selected.size === 0 && !logsOn;
   const anyUploading = uploads.tshark.busy || rtiUpload.busy;
   const valid = !ipError && !limitError && !nothingToDo && Object.keys(fieldErrors).length === 0 && !anyUploading && (!logsOn || window.ok);
@@ -208,6 +224,7 @@ export default function PluginPicker({ onStarted, locked }: {
       if (selected.has("netshoot")) options.netshoot = { ...options.netshoot, check_interval_seconds: Number(checkInterval) };
       const job = await startJob(targetIp.trim(), [...selected], options, configuration);
       const w = logsOn && window.ok ? toApi(window) : null;
+      const snap = logsOn && snapOn && snapOffered && snapPlan?.ok ? snapPlan.window : null;
       onStarted(job, w ? async (onProgress) => {
         // Keep the existing source pull first. CMS is optional and uses the
         // same bounded window; waiting avoids two heavy pulls competing for
@@ -216,7 +233,7 @@ export default function PluginPicker({ onStarted, locked }: {
         if (!cmsOn || !cmsCategory) return system;
         const cms = await acquireCmsForJob(job.id, w.since, w.until, onProgress);
         return [system, cms];
-      } : undefined);
+      } : undefined, snap ? (onProgress) => generateCmsSnap(snap.since, snap.until, onProgress) : undefined);
     } catch (err) {
       setStartError(messageFor(err));
     } finally {
@@ -339,7 +356,21 @@ export default function PluginPicker({ onStarted, locked }: {
               <span className="plugin-name">Also collect CMS logs</span>
               <span className="muted">Uses GE-confirmed Axone event category {cmsCategory}; CMS rows use the same time range and PHI/PII scan.</span>
             </Label.Root>
-          </div> : <p className="muted cms-option">CMS logs are unavailable until GE confirms the Axone CMS event-category code.</p>}
+          </div> : !snapOffered && <p className="muted cms-option">CMS log rows are unavailable until GE confirms the Axone CMS event-category code.</p>}
+          {snapOffered && <div className="plugin-head cms-option">
+            <Checkbox.Root id={`${uid}-snap-on`} className="check" checked={snapOn} onCheckedChange={(v) => setSnapOn(v === true)}>
+              <Checkbox.Indicator><Check /></Checkbox.Indicator>
+            </Checkbox.Root>
+            <Label.Root htmlFor={`${uid}-snap-on`} className="plugin-label">
+              <span className="plugin-name">Also build a CMS log snap</span>
+              <span className="muted">{snapPlan === null ? "Choose a valid time range first."
+                : !snapPlan.ok ? snapPlan.reason
+                : <>Asks the CMS to build a zip of its logs for {Math.round((snapPlan.window.until.getTime() - snapPlan.window.since.getTime()) / 60000)} minutes
+                  {snapPlan.window.clamped ? ` (the end of your range; the CMS allows at most ${cmsStatus?.max_window_minutes} minutes)` : ""}, about {estimateSnapMb(Math.round((snapPlan.window.until.getTime() - snapPlan.window.since.getTime()) / 60000))} MB.
+                  {" "}It is saved on the CMS until an export includes it (then it is deleted there), and can't be masked, so only an export with masking off includes it.</>}</span>
+            </Label.Root>
+          </div>}
+          {snapOffered && cmsStatus && <CmsSnapCleanup built={cmsStatus.built_snaps} onDone={refreshCms} />}
         </div>}
       </section>
 

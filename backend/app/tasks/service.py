@@ -22,7 +22,7 @@ from app.models import BackgroundTask
 log = logging.getLogger(__name__)
 
 ACTIVE = ("queued", "running")
-KINDS = ("acquire", "privacy_scan", "noop")
+KINDS = ("acquire", "privacy_scan", "cms_generate", "noop")
 RECENT_LIMIT = 20
 
 

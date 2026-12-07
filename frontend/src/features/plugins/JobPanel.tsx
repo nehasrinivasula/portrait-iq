@@ -22,7 +22,7 @@ function runSteps(job: Job): StepItem[] {
 }
 
 export default function JobPanel() {
-  const { job, results, lost, logPull, clear } = useJobs();
+  const { job, results, lost, logPull, cmsSnap, clear } = useJobs();
   const names = useToolNames();
   if (!job) return null;
   const finished = isFinished(job.status);
@@ -56,6 +56,16 @@ export default function JobPanel() {
             <>{logPull.events} events from {logPull.newFiles} new file{logPull.newFiles === 1 ? "" : "s"}. {logPull.skipped > 0 && <>{logPull.skipped} malformed log lines skipped. </>}
               <Link to={`/logs?job=${job.id}`}>View these logs</Link></>
           )}
+        </div>
+      )}
+
+      {cmsSnap && (
+        <div className={`alert ${cmsSnap.state === "error" ? "error" : cmsSnap.state === "done" ? "ok" : "info"}`}
+          role={cmsSnap.state === "error" ? "alert" : "status"}>
+          <strong>CMS log snap</strong>
+          {cmsSnap.state === "running" && (cmsSnap.progress ?? "Asking the CMS to build it…")}
+          {cmsSnap.state === "error" && cmsSnap.message}
+          {cmsSnap.state === "done" && <>Built on the CMS. It is a zip that can't be masked, so only an export with masking off includes it. It is removed from the CMS once an export has it.</>}
         </div>
       )}
 

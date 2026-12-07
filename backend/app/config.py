@@ -62,6 +62,12 @@ class Settings(BaseSettings):
     axone_timeout_seconds: int = 60
     # CMS log snaps (/cms/sprsnap/*). Base URL only; auth is not known yet.
     cms_base_url: str | None = None
+    # Asking the CMS to build a new snap (POST /cms/sprsnap/generate), and deleting the ones we built
+    # after an export has them, write to a live GE service, so both are off until the mentors approve. Reading and downloading
+    # existing snaps does not need this. A 5-minute snap was ~63 MB (2026-12-06).
+    cms_generate_enabled: bool = False
+    cms_generate_max_window_minutes: int = 30
+    cms_generate_wait_seconds: int = 300      # how long to wait for the new snap to show up in the list
     # Pause between calls so a long pull doesn't load the live system.
     axone_request_delay_seconds: float = 0.5
     # Timezone the API's start/end timestamps are in.
@@ -172,6 +178,9 @@ class Settings(BaseSettings):
     sqlite_wal: bool = True
     # Raw output of each job, one folder per job and plugin. Gitignored:
     # captures can contain PHI/PII.
+    # File names (only) of CMS snaps this app built, kept across a session wipe so they can still be cleaned up.
+    # Not inside any folder the wipe empties; put it on the same volume as the database so it survives a restart.
+    cms_left_snaps_file: str = "./data/cms_left_snaps.json"
     job_output_dir: str = "./data/jobs"
     # Files a field engineer hands in (e.g. a hospital's .pcap).
     upload_dir: str = "./data/uploads"

@@ -10,10 +10,12 @@ HTTP surface for log acquisition (SCRUM-43). Mounted at /api/sources.
 """
 import shutil
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
+from typing import Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.audit import log_action
@@ -30,6 +32,8 @@ from app.sources import registry
 from app.tasks.routes import TaskOut, task_out
 from app.validation import ValidationFailure, validate_upload_name
 from app.sources.base import ALLOWED_SUFFIXES, LogSource, SourceError
+from app.sources.cms_client import CmsClient
+from app.sources.cms_snaps import built_snap_names, delete_built_snap
 from app.sources.devices import add_manual, display_name, list_known
 from app.sources.service import (
     WindowError, AcquisitionResult, clamp_to_source, is_already_acquired, plan_new_windows,
@@ -218,6 +222,120 @@ def acquire_cms_logs(
             "cms_event_category": category,
         },
     )
+
+
+class CmsStatusOut(BaseModel):
+    configured: bool                    # CMS_BASE_URL is set
+    generate_enabled: bool              # CMS_GENERATE_ENABLED: building new snaps on the CMS is allowed
+    max_window_minutes: int
+    reachable: Optional[bool] = None    # None when not configured
+    earliest: Optional[datetime] = None
+    snaps: list[str] = []
+    built_snaps: list[str] = []         # snaps THIS app built that are still on the CMS (what cleanup would delete)
+    problem: Optional[str] = None
+
+
+class CmsGenerateRequest(BaseModel):
+    since: datetime
+    until: datetime
+
+
+def _utc_naive(dt: datetime) -> datetime:
+    """The CMS takes times with no zone; Axone's are UTC, so send UTC."""
+    return dt.astimezone(timezone.utc).replace(tzinfo=None) if dt.tzinfo else dt
+
+
+@router.get("/cms/status", response_model=CmsStatusOut)
+def cms_status(db: Session = Depends(get_db), user: User = Depends(get_active_user)):
+    """What the CMS snap API looks like from here: set up, reachable, its earliest log date and existing snaps.
+    Read-only; it never asks the CMS to build anything."""
+    out = CmsStatusOut(configured=bool(settings.cms_base_url), generate_enabled=settings.cms_generate_enabled,
+                       max_window_minutes=settings.cms_generate_max_window_minutes)
+    if not settings.cms_base_url:
+        return out
+    client = CmsClient(settings.cms_base_url, timeout=10)
+    try:
+        out.snaps = client.list_snaps()
+        out.built_snaps = sorted(built_snap_names(db) & set(out.snaps))
+        out.reachable = True
+        try:
+            out.earliest = client.earliest()
+        except SourceError:
+            out.earliest = None             # the list worked; the date is only a hint for the window picker
+    except SourceError as e:
+        out.reachable, out.problem = False, str(e)
+    return out
+
+
+def _cms_refused(db: Session, user: User, status: int, message: str, detail: str = "") -> HTTPException:
+    """Record that a request to build or clean up CMS snaps was turned down (it never changed the CMS), then
+    return the error to raise."""
+    log_action(db, user.id, "cms_snap_request_refused", detail=f"status={status} {detail} reason={message[:160]}".replace("  ", " "),
+               session_id=user.session_id)
+    return HTTPException(status, message)
+
+
+@router.post("/cms/generate", response_model=TaskOut, status_code=202)
+def generate_cms_snap(req: CmsGenerateRequest, db: Session = Depends(get_db), user: User = Depends(get_active_user)):
+    """Ask the CMS to build a log snap for a window (a background task), then wait for it to appear. This writes
+    to a live GE service, so it is off unless CMS_GENERATE_ENABLED is set, and the window is capped. Every request,
+    including a refused one, is in the audit log."""
+    since, until = _utc_naive(req.since), _utc_naive(req.until)
+    window = f"request=generate window={since.isoformat()} to {until.isoformat()}"
+    if not settings.cms_base_url:
+        raise _cms_refused(db, user, 409, "The CMS is not set up. Set CMS_BASE_URL first.", window)
+    if not settings.cms_generate_enabled:
+        raise _cms_refused(db, user, 409, "Building CMS snaps is not turned on. It needs approval, then CMS_GENERATE_ENABLED.", window)
+    if until <= since:
+        raise _cms_refused(db, user, 422, "The end time must be after the start time.", window)
+    limit = settings.cms_generate_max_window_minutes
+    if (until - since).total_seconds() > limit * 60:
+        raise _cms_refused(db, user, 422, f"Choose a window of at most {limit} minutes; longer snaps get very large.", window)
+    if until > datetime.utcnow():
+        raise _cms_refused(db, user, 422, "The end time is in the future.", window)
+    try:
+        earliest = CmsClient(settings.cms_base_url, timeout=10).earliest()
+    except SourceError as e:
+        raise _cms_refused(db, user, 502, str(e), window)
+    if earliest is not None and since < earliest:
+        raise _cms_refused(db, user, 422, f"The CMS has no logs before {earliest:%Y-%m-%d %H:%M} (UTC).", window)
+    # One task per window: pressing the button twice for the same window starts one snap, but a different
+    # window is its own task, not silently answered with the first one.
+    task, created = tasks.create_task(
+        db, kind="cms_generate", actor=user.id, session_id=user.session_id, scope=f"cms:{since.isoformat()}|{until.isoformat()}",
+        params={"since": since.isoformat(), "until": until.isoformat()}, reuse_active=True)
+    return task_out(tasks.submit(db, task) if created else task)
+
+
+class CmsCleanupOut(BaseModel):
+    deleted: list[str]
+    failed: list[str]
+    problem: Optional[str] = None       # the first reason a delete failed, safe to show
+
+
+@router.post("/cms/cleanup", response_model=CmsCleanupOut)
+def cleanup_cms_snaps(db: Session = Depends(get_db), user: User = Depends(get_active_user)):
+    """Delete every snap THIS app built that is still on the CMS (and only those: a snap somebody else made is
+    never touched). Writes to a live GE service, so it needs the same switch as building a snap. Every delete,
+    and every refused request, is in the audit log."""
+    if not settings.cms_base_url:
+        raise _cms_refused(db, user, 409, "The CMS is not set up. Set CMS_BASE_URL first.", "request=cleanup")
+    if not settings.cms_generate_enabled:
+        raise _cms_refused(db, user, 409, "Deleting CMS snaps is not turned on. It needs approval, then CMS_GENERATE_ENABLED.", "request=cleanup")
+    client = CmsClient(settings.cms_base_url, timeout=settings.axone_timeout_seconds)
+    try:
+        listed = set(client.list_snaps())
+    except SourceError as e:
+        raise _cms_refused(db, user, 502, str(e), "request=cleanup")
+    out = CmsCleanupOut(deleted=[], failed=[])
+    for name in sorted(built_snap_names(db) & listed):
+        try:
+            delete_built_snap(db, client, name, actor=user.id, session_id=user.session_id, via="cleanup")
+            out.deleted.append(name)
+        except SourceError as e:
+            out.failed.append(name)
+            out.problem = out.problem or str(e)
+    return out
 
 
 @router.post("/{source_id}/acquire", response_model=TaskOut, status_code=202)

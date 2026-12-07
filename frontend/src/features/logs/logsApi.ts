@@ -176,6 +176,36 @@ export const acquireCmsForJob = (jobId: string, since: string, until: string, on
     onProgress,
   );
 
+// --- CMS log snaps (backend/app/sources/routes.py: /api/sources/cms/*) --------------------
+
+export interface CmsStatus {
+  configured: boolean;          // CMS_BASE_URL is set
+  generate_enabled: boolean;    // building a new snap on the CMS is allowed
+  max_window_minutes: number;
+  reachable: boolean | null;
+  earliest: string | null;      // the CMS's earliest log date (UTC, no zone suffix)
+  snaps: string[];
+  built_snaps: string[];        // snaps THIS app built that are still on the CMS
+  problem: string | null;
+}
+export interface CmsCleanupResult { deleted: string[]; failed: string[]; problem: string | null }
+export interface CmsSnapResult { filename: string; since: string; until: string }
+
+export const getCmsStatus = () => apiFetch<CmsStatus>("/api/sources/cms/status");
+
+/** Delete every snap this app built that is still on the CMS (never one somebody else made). */
+export const cleanupCmsSnaps = () => apiFetch<CmsCleanupResult>("/api/sources/cms/cleanup", { method: "POST" });
+
+/** Ask the CMS to build a snap for the window, then wait for it to appear. Writes to a live GE service. */
+export const generateCmsSnap = (since: Date, until: Date, onProgress?: TaskProgress) =>
+  runTask<CmsSnapResult>(
+    () => apiFetch<TaskStatus<CmsSnapResult>>("/api/sources/cms/generate", {
+      method: "POST",
+      body: JSON.stringify({ since: since.toISOString(), until: until.toISOString() }),
+    }),
+    onProgress,
+  );
+
 // --- Log sets: what runs and imports exist on this machine ---------------------
 
 /** "unassigned" in the API: logs imported without a run. */

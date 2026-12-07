@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ACTION_OPTIONS, actionLabel } from "../audit/auditApi";
 import {
-  allItems, banner, countSelection, describeSelection, hasPendingPods, groupTitle, keptCount, outcomeSummary, pendingIds, podIds,
+  allItems, banner, countSelection, describeSelection, hasPendingPods, deleteSnapsThenSignOut, snapWarning, groupTitle, keptCount, outcomeSummary, pendingIds, podIds,
   type CleanupItem, type CleanupStatus,
 } from "./cleanupApi";
 
@@ -82,5 +82,39 @@ describe("labels", () => {
     expect(actionLabel("cleanup_choice")).toBe("Cleanup choice");
     expect(actionLabel("cleanup_item")).toBe("Cleanup item");
     expect(ACTION_OPTIONS).toContainEqual(["cleanup_choice", "Cleanup choice"]);
+  });
+});
+
+describe("sign-out with CMS snaps this app built", () => {
+  it("warns with the count and says the snaps would stay on the customer system", () => {
+    expect(snapWarning(1).title).toBe("1 CMS log snap built by this app is still on the CMS");
+    expect(snapWarning(3).title).toBe("3 CMS log snaps built by this app are still on the CMS");
+    expect(snapWarning(2).body).toContain("stay on the customer system");
+    expect(snapWarning(2).body).toContain("remembers their file names");
+  });
+
+  it("deletes the snaps, then signs out", async () => {
+    const order: string[] = [];
+    const r = await deleteSnapsThenSignOut(
+      async () => { order.push("delete"); return { deleted: ["a.zip", "b.zip"], failed: [], problem: null }; },
+      () => order.push("signout"));
+    expect(order).toEqual(["delete", "signout"]);
+    expect(r).toEqual({ signedOut: true, left: [], message: null });
+  });
+
+  it("does not sign out when a delete fails, and says which are left", async () => {
+    const signOut = vi.fn();
+    const r = await deleteSnapsThenSignOut(
+      async () => ({ deleted: ["a.zip"], failed: ["b.zip"], problem: "The CMS snap could not be deleted." }), signOut);
+    expect(signOut).not.toHaveBeenCalled();
+    expect(r.signedOut).toBe(false);
+    expect(r.left).toEqual(["b.zip"]);
+    expect(r.message).toBe("Deleted 1; 1 could not be deleted. The CMS snap could not be deleted.");
+  });
+
+  it("does not sign out when the server cannot be reached (the error reaches the dialog)", async () => {
+    const signOut = vi.fn();
+    await expect(deleteSnapsThenSignOut(async () => { throw new Error("down"); }, signOut)).rejects.toThrow("down");
+    expect(signOut).not.toHaveBeenCalled();
   });
 });

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ApiError } from "../../api";
 import {
-  banner, chooseCleanup, countSelection, describeSelection, getCleanup, groupTitle, hasPendingPods, outcomeSummary,
+  banner, chooseCleanup, countSelection, deleteSnapsThenSignOut, describeSelection, snapWarning, getCleanup, groupTitle, hasPendingPods, outcomeSummary,
   pendingIds,
   type CleanupOutcome, type CleanupStatus,
 } from "./cleanupApi";
+import { cleanupCmsSnaps, getCmsStatus } from "../logs/logsApi";
 import "./cleanup.css";
 
 interface Props {
@@ -29,6 +30,28 @@ export default function CleanupDialog({ context, onClose, onSignOut }: Props) {
   const [confirm, setConfirm] = useState<string[] | null>(null);   // ids waiting for "Yes, remove"
   const [outcomes, setOutcomes] = useState<CleanupOutcome[] | null>(null);
   const logout = context === "logout";
+  // Snaps this app built on the CMS: signing out wipes the record of them, so the engineer decides now.
+  const [snaps, setSnaps] = useState<string[]>([]);
+  const [snapBusy, setSnapBusy] = useState(false);
+  const [snapError, setSnapError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!logout) return;
+    getCmsStatus().then((c) => setSnaps(c.generate_enabled ? c.built_snaps : [])).catch(() => undefined);
+  }, [logout]);
+
+  async function deleteSnapsAndSignOut() {
+    setSnapBusy(true);
+    setSnapError(null);
+    try {
+      const r = await deleteSnapsThenSignOut(cleanupCmsSnaps, () => onSignOut?.(0));
+      if (!r.signedOut) { setSnaps(r.left); setSnapError(r.message); }
+    } catch (e) {
+      setSnapError(e instanceof ApiError && e.status !== 0 ? e.message : "Can't reach the server.");
+    } finally {
+      setSnapBusy(false);
+    }
+  }
 
   const load = useCallback(async () => {
     setLoadError(false);
@@ -86,9 +109,27 @@ export default function CleanupDialog({ context, onClose, onSignOut }: Props) {
           <p className="muted">
             Download any export you need first. A run that is still going finishes before anything is removed.
           </p>
+          {snaps.length > 0 && (
+            <div className="alert warn" role="group" aria-label="CMS snaps left on the CMS">
+              <strong>{snapWarning(snaps.length).title}</strong>
+              {snapWarning(snaps.length).body}
+              {snapError && <span className="error-text" role="alert"> {snapError}</span>}
+            </div>
+          )}
           <div className="cleanup-actions">
-            <button type="button" className="btn" autoFocus onClick={() => onSignOut?.(0)}>Sign out and remove everything</button>
-            <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
+            {snaps.length > 0 ? (
+              <>
+                <button type="button" className="btn" autoFocus disabled={snapBusy} onClick={() => void deleteSnapsAndSignOut()}>
+                  {snapBusy ? "Deleting…" : "Delete the snaps, sign out and remove everything"}
+                </button>
+                <button type="button" className="btn ghost" disabled={snapBusy} onClick={() => onSignOut?.(0)}>
+                  Keep the snaps on the CMS and sign out
+                </button>
+              </>
+            ) : (
+              <button type="button" className="btn" autoFocus onClick={() => onSignOut?.(0)}>Sign out and remove everything</button>
+            )}
+            <button type="button" className="btn ghost" disabled={snapBusy} onClick={onClose}>Cancel</button>
           </div>
         </>
       ) : (
