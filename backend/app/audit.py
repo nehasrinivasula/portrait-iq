@@ -12,7 +12,7 @@ TRACKED = frozenset({
     # logs brought in
     "acquire_logs", "upload",
     # building and removing snaps on the live CMS
-    "cms_snap_generate_request", "cms_snap_generated", "cms_snap_generate_rejected", "cms_snap_deleted",
+    "cms_snap_generate_request", "cms_snap_generated", "cms_snap_request_refused", "cms_snap_deleted", "cms_snap_delete_failed",
     # the run: tools deployed, steps, results
     "job_start", "job_step", "job_status", "job_interrupted", "tool_result", "plugin_cleanup_failed",
     # removing the tools afterwards (spec: return the environment to its original state)

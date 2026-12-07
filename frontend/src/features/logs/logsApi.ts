@@ -185,11 +185,16 @@ export interface CmsStatus {
   reachable: boolean | null;
   earliest: string | null;      // the CMS's earliest log date (UTC, no zone suffix)
   snaps: string[];
+  built_snaps: string[];        // snaps THIS app built that are still on the CMS
   problem: string | null;
 }
+export interface CmsCleanupResult { deleted: string[]; failed: string[]; problem: string | null }
 export interface CmsSnapResult { filename: string; since: string; until: string }
 
 export const getCmsStatus = () => apiFetch<CmsStatus>("/api/sources/cms/status");
+
+/** Delete every snap this app built that is still on the CMS (never one somebody else made). */
+export const cleanupCmsSnaps = () => apiFetch<CmsCleanupResult>("/api/sources/cms/cleanup", { method: "POST" });
 
 /** Ask the CMS to build a snap for the window, then wait for it to appear. Writes to a live GE service. */
 export const generateCmsSnap = (since: Date, until: Date, onProgress?: TaskProgress) =>

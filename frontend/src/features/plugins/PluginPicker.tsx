@@ -6,6 +6,7 @@ import { ApiError } from "../../api";
 import type { TaskProgress } from "../tasks/tasksApi";
 import { acquireCmsForJob, acquireForJob, generateCmsSnap, getCmsStatus, listSources, type AcquisitionResult, type CmsSnapResult, type CmsStatus } from "../logs/logsApi";
 import { estimateSnapMb, snapWindow } from "../logs/cmsSnapWindow";
+import CmsSnapCleanup from "./CmsSnapCleanup";
 import TimeFramePicker from "../logs/TimeFramePicker";
 import { defaultTimeFrame, resolveTimeFrame, toApi } from "../logs/timeframe";
 import { getJobConfiguration, listPlugins, startJob, uploadFile, uploadRtiFile, type Job, type JobConfiguration, type Plugin } from "./api";
@@ -118,6 +119,7 @@ export default function PluginPicker({ onStarted, locked }: {
       .catch(() => { setLogsReason("Couldn't check the log sources."); setLogsOn(false); });
     getCmsStatus().then(setCmsStatus).catch(() => undefined);   // no CMS info: the snap option just isn't offered
   }, []);
+  const refreshCms = () => { getCmsStatus().then(setCmsStatus).catch(() => undefined); };
 
   // Start pressed with problems: put the cursor in the first field that needs fixing.
   useEffect(() => {
@@ -368,6 +370,7 @@ export default function PluginPicker({ onStarted, locked }: {
                   {" "}It is saved on the CMS until an export includes it (then it is deleted there), and can't be masked, so only an export with masking off includes it.</>}</span>
             </Label.Root>
           </div>}
+          {snapOffered && cmsStatus && <CmsSnapCleanup built={cmsStatus.built_snaps} onDone={refreshCms} />}
         </div>}
       </section>
 

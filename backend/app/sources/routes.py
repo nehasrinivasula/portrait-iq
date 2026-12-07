@@ -33,6 +33,7 @@ from app.tasks.routes import TaskOut, task_out
 from app.validation import ValidationFailure, validate_upload_name
 from app.sources.base import ALLOWED_SUFFIXES, LogSource, SourceError
 from app.sources.cms_client import CmsClient
+from app.sources.cms_snaps import built_snap_names, delete_built_snap
 from app.sources.devices import add_manual, display_name, list_known
 from app.sources.service import (
     WindowError, AcquisitionResult, clamp_to_source, is_already_acquired, plan_new_windows,
@@ -230,6 +231,7 @@ class CmsStatusOut(BaseModel):
     reachable: Optional[bool] = None    # None when not configured
     earliest: Optional[datetime] = None
     snaps: list[str] = []
+    built_snaps: list[str] = []         # snaps THIS app built that are still on the CMS (what cleanup would delete)
     problem: Optional[str] = None
 
 
@@ -244,7 +246,7 @@ def _utc_naive(dt: datetime) -> datetime:
 
 
 @router.get("/cms/status", response_model=CmsStatusOut)
-def cms_status(user: User = Depends(get_active_user)):
+def cms_status(db: Session = Depends(get_db), user: User = Depends(get_active_user)):
     """What the CMS snap API looks like from here: set up, reachable, its earliest log date and existing snaps.
     Read-only; it never asks the CMS to build anything."""
     out = CmsStatusOut(configured=bool(settings.cms_base_url), generate_enabled=settings.cms_generate_enabled,
@@ -254,6 +256,7 @@ def cms_status(user: User = Depends(get_active_user)):
     client = CmsClient(settings.cms_base_url, timeout=10)
     try:
         out.snaps = client.list_snaps()
+        out.built_snaps = sorted(built_snap_names(db) & set(out.snaps))
         out.reachable = True
         try:
             out.earliest = client.earliest()
@@ -264,9 +267,10 @@ def cms_status(user: User = Depends(get_active_user)):
     return out
 
 
-def _cms_refused(db: Session, user: User, status: int, message: str, window: str = "") -> HTTPException:
-    """Record that a snap request was turned down (it never reached the CMS), then return the error to raise."""
-    log_action(db, user.id, "cms_snap_generate_rejected", detail=f"status={status} {window} reason={message[:160]}".replace("  ", " "),
+def _cms_refused(db: Session, user: User, status: int, message: str, detail: str = "") -> HTTPException:
+    """Record that a request to build or clean up CMS snaps was turned down (it never changed the CMS), then
+    return the error to raise."""
+    log_action(db, user.id, "cms_snap_request_refused", detail=f"status={status} {detail} reason={message[:160]}".replace("  ", " "),
                session_id=user.session_id)
     return HTTPException(status, message)
 
@@ -277,7 +281,7 @@ def generate_cms_snap(req: CmsGenerateRequest, db: Session = Depends(get_db), us
     to a live GE service, so it is off unless CMS_GENERATE_ENABLED is set, and the window is capped. Every request,
     including a refused one, is in the audit log."""
     since, until = _utc_naive(req.since), _utc_naive(req.until)
-    window = f"window={since.isoformat()} to {until.isoformat()}"
+    window = f"request=generate window={since.isoformat()} to {until.isoformat()}"
     if not settings.cms_base_url:
         raise _cms_refused(db, user, 409, "The CMS is not set up. Set CMS_BASE_URL first.", window)
     if not settings.cms_generate_enabled:
@@ -301,6 +305,37 @@ def generate_cms_snap(req: CmsGenerateRequest, db: Session = Depends(get_db), us
         db, kind="cms_generate", actor=user.id, session_id=user.session_id, scope=f"cms:{since.isoformat()}|{until.isoformat()}",
         params={"since": since.isoformat(), "until": until.isoformat()}, reuse_active=True)
     return task_out(tasks.submit(db, task) if created else task)
+
+
+class CmsCleanupOut(BaseModel):
+    deleted: list[str]
+    failed: list[str]
+    problem: Optional[str] = None       # the first reason a delete failed, safe to show
+
+
+@router.post("/cms/cleanup", response_model=CmsCleanupOut)
+def cleanup_cms_snaps(db: Session = Depends(get_db), user: User = Depends(get_active_user)):
+    """Delete every snap THIS app built that is still on the CMS (and only those: a snap somebody else made is
+    never touched). Writes to a live GE service, so it needs the same switch as building a snap. Every delete,
+    and every refused request, is in the audit log."""
+    if not settings.cms_base_url:
+        raise _cms_refused(db, user, 409, "The CMS is not set up. Set CMS_BASE_URL first.", "request=cleanup")
+    if not settings.cms_generate_enabled:
+        raise _cms_refused(db, user, 409, "Deleting CMS snaps is not turned on. It needs approval, then CMS_GENERATE_ENABLED.", "request=cleanup")
+    client = CmsClient(settings.cms_base_url, timeout=settings.axone_timeout_seconds)
+    try:
+        listed = set(client.list_snaps())
+    except SourceError as e:
+        raise _cms_refused(db, user, 502, str(e), "request=cleanup")
+    out = CmsCleanupOut(deleted=[], failed=[])
+    for name in sorted(built_snap_names(db) & listed):
+        try:
+            delete_built_snap(db, client, name, actor=user.id, session_id=user.session_id, via="cleanup")
+            out.deleted.append(name)
+        except SourceError as e:
+            out.failed.append(name)
+            out.problem = out.problem or str(e)
+    return out
 
 
 @router.post("/{source_id}/acquire", response_model=TaskOut, status_code=202)

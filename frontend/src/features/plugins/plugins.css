@@ -119,3 +119,8 @@
 /* The run page uses its width: the form column is fixed so device rows stay on one line. */
 .run-layout { grid-template-columns: minmax(0, 640px) minmax(0, 1fr); }
 @media (max-width: 900px) { .run-layout { grid-template-columns: 1fr; } }
+
+/* Snaps this app built that are still on the CMS (CmsSnapCleanup). */
+.cms-cleanup { margin-top: 8px; }
+.cms-cleanup .confirm-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 600; color: var(--error-text); }
+.cms-cleanup .btn { padding: 6px 14px; min-height: 40px; }

@@ -22,8 +22,18 @@ class FakeCms:
     def __init__(self, base_url, *, timeout=60, transport=None):
         self.base_url = base_url
 
+    snaps: list[str] = ["old.zip"]
+    deleted: list[str] = []
+    fail_delete: set[str] = set()
+
     def list_snaps(self):
-        return ["old.zip"]
+        return list(self.snaps)
+
+    def delete(self, name):
+        if name in self.fail_delete:
+            raise SourceError("The CMS snap could not be deleted (HTTPStatusError).")
+        self.deleted.append(name)
+        self.snaps.remove(name)
 
     def earliest(self):
         return self.earliest_value
@@ -51,6 +61,7 @@ def client(engine, staging, monkeypatch):
             session.close()
 
     FakeCms.generated, FakeCms.fail_generate = [], None
+    FakeCms.snaps, FakeCms.deleted, FakeCms.fail_delete = ["old.zip"], [], set()
     monkeypatch.setattr("app.sources.routes.CmsClient", FakeCms)
     monkeypatch.setattr("app.sources.cms_client.CmsClient", FakeCms)
     monkeypatch.setattr(settings, "cms_base_url", "http://cms")
@@ -155,14 +166,14 @@ def test_a_refused_request_is_audited_too(client, monkeypatch):
     assert client.post("/api/sources/cms/generate", json=_window(minutes=31)).status_code == 422
     monkeypatch.setattr(settings, "cms_generate_enabled", False)
     assert client.post("/api/sources/cms/generate", json=_window()).status_code == 409
-    assert _audit_actions(client).count("cms_snap_generate_rejected") == 2
+    assert _audit_actions(client).count("cms_snap_request_refused") == 2
 
 
 def test_a_cms_that_cannot_give_its_start_date_is_a_502_and_audited(client, monkeypatch):
     def boom(self): raise SourceError("The CMS earliest log date could not be read (ConnectError).")
     monkeypatch.setattr(FakeCms, "earliest", boom)
     assert client.post("/api/sources/cms/generate", json=_window()).status_code == 502
-    assert "cms_snap_generate_rejected" in _audit_actions(client)
+    assert "cms_snap_request_refused" in _audit_actions(client)
 
 
 def test_the_same_window_twice_is_one_task_but_another_window_is_its_own(client, engine):
@@ -175,3 +186,53 @@ def test_the_same_window_twice_is_one_task_but_another_window_is_its_own(client,
     assert same["id"] == running.id and FakeCms.generated == []     # the running one is returned, nothing new started
     other = client.post("/api/sources/cms/generate", json=_window(ago_minutes=120)).json()
     assert other["id"] != running.id and other["status"] == "done" and len(FakeCms.generated) == 1
+
+
+# --- cleanup: delete every snap this app built that is still on the CMS ----------------------------------------
+
+def test_status_lists_the_snaps_this_app_built(client):
+    assert client.get("/api/sources/cms/status").json()["built_snaps"] == []
+    FakeCms.snaps.append("SerialUnknown_x_x_x_22-37-54.zip")      # the name the fake generate returns
+    client.post("/api/sources/cms/generate", json=_window())
+    body = client.get("/api/sources/cms/status").json()
+    assert body["built_snaps"] == ["SerialUnknown_x_x_x_22-37-54.zip"] and "old.zip" in body["snaps"]
+
+
+def test_cleanup_deletes_only_the_snaps_this_app_built(client):
+    FakeCms.snaps.append("SerialUnknown_x_x_x_22-37-54.zip")
+    client.post("/api/sources/cms/generate", json=_window())
+    FakeCms.snaps.append("someone-elses.zip")
+    r = client.post("/api/sources/cms/cleanup")
+    assert r.status_code == 200 and r.json() == {"deleted": ["SerialUnknown_x_x_x_22-37-54.zip"], "failed": [], "problem": None}
+    assert FakeCms.snaps == ["old.zip", "someone-elses.zip"]
+    actions = _audit_actions(client)
+    assert "cms_snap_deleted" in actions
+
+
+def test_cleanup_with_nothing_to_delete_does_nothing(client):
+    assert client.post("/api/sources/cms/cleanup").json() == {"deleted": [], "failed": [], "problem": None}
+    assert FakeCms.deleted == []
+
+
+def test_cleanup_reports_a_failed_delete_and_audits_it(client):
+    FakeCms.snaps.append("SerialUnknown_x_x_x_22-37-54.zip")
+    client.post("/api/sources/cms/generate", json=_window())
+    FakeCms.fail_delete = {"SerialUnknown_x_x_x_22-37-54.zip"}
+    body = client.post("/api/sources/cms/cleanup").json()
+    assert body["deleted"] == [] and body["failed"] == ["SerialUnknown_x_x_x_22-37-54.zip"] and "could not be deleted" in body["problem"]
+    assert "cms_snap_delete_failed" in _audit_actions(client)
+
+
+def test_cleanup_is_off_unless_enabled_and_the_refusal_is_audited(client, monkeypatch):
+    monkeypatch.setattr(settings, "cms_generate_enabled", False)
+    r = client.post("/api/sources/cms/cleanup")
+    assert r.status_code == 409 and "CMS_GENERATE_ENABLED" in r.json()["detail"]
+    assert "cms_snap_request_refused" in _audit_actions(client)
+    monkeypatch.setattr(settings, "cms_base_url", None)
+    assert client.post("/api/sources/cms/cleanup").status_code == 409
+
+
+def test_cleanup_when_the_cms_cannot_be_listed_is_a_502(client, monkeypatch):
+    def boom(self): raise SourceError("The CMS snap list could not be read (ConnectError).")
+    monkeypatch.setattr(FakeCms, "list_snaps", boom)
+    assert client.post("/api/sources/cms/cleanup").status_code == 502

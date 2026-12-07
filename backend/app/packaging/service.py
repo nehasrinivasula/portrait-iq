@@ -835,23 +835,16 @@ def _run_after_zip(ctx: _Ctx) -> None:
 def _delete_built_snap(ctx: _Ctx, client, snap: str) -> None:
     """A snap this app built is removed from the CMS once it is in the export, so snaps do not pile up on a live
     GE service. Only a snap whose name a finished cms_generate task recorded is ever deleted; one somebody else
-    made is left alone. A failed delete is a note on the step, never a failed export."""
-    from app.audit import log_action
+    made is left alone. A failed delete is a warning on the finished export, never a failed export."""
     from app.config import settings
-    from app.models import BackgroundTask
     from app.sources.base import SourceError
-    from app.tasks.service import task_result
-    if not settings.cms_generate_enabled:
-        return
-    built = ctx.db.query(BackgroundTask).filter(BackgroundTask.kind == "cms_generate", BackgroundTask.status == "done").all()
-    if not any((task_result(t) or {}).get("filename") == snap for t in built):
+    from app.sources.cms_snaps import built_snap_names, delete_built_snap
+    if not settings.cms_generate_enabled or snap not in built_snap_names(ctx.db):
         return
     try:
-        client.delete(snap)
+        delete_built_snap(ctx.db, client, snap, actor=ctx.status.requested_by, via="export")
     except SourceError as e:
         ctx.status.warnings.append(f"The CMS snap is in the export, but it could not be deleted from the CMS: {e}")
-        return
-    log_action(ctx.db, ctx.status.requested_by, "cms_snap_deleted", detail=f"snap={snap} after export")
 
 
 # Troubleshooting items a run's own tools produce: key -> does this (tool, file) count.
