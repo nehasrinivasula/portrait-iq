@@ -307,3 +307,32 @@ def test_the_names_file_holds_file_names_only(client, engine):
     wipe.wipe(db)
     db.close()
     assert json.loads(open(settings.cms_left_snaps_file).read()) == ["SerialUnknown_x_x_x_22-37-54.zip"]
+
+
+# --- the laptop's clock can be ahead of the server's ------------------------------------------------------------
+
+def test_an_end_a_little_ahead_of_the_server_clock_is_pulled_back_to_now(client):
+    """The lab node's clock was 2 minutes behind the laptop's, so "now" on the page looked like the future."""
+    end = datetime.utcnow().replace(microsecond=0) + timedelta(minutes=2)
+    r = client.post("/api/sources/cms/generate", json={
+        "since": (end - timedelta(minutes=10)).isoformat(), "until": end.isoformat()})
+    assert r.status_code == 202, r.text
+    start, finish = FakeCms.generated[0]
+    assert finish <= datetime.utcnow() and finish > datetime.utcnow() - timedelta(minutes=1)   # pulled back to now
+    assert start == end - timedelta(minutes=10)                                                # the start is left alone
+
+
+def test_an_end_well_into_the_future_is_still_refused(client):
+    end = datetime.utcnow() + timedelta(minutes=10)
+    r = client.post("/api/sources/cms/generate", json={
+        "since": (end - timedelta(minutes=5)).isoformat(), "until": end.isoformat()})
+    assert r.status_code == 422 and "future" in r.json()["detail"]
+    assert FakeCms.generated == []
+
+
+def test_the_skew_allowance_is_a_setting(client, monkeypatch):
+    monkeypatch.setattr(settings, "cms_generate_clock_skew_seconds", 0)
+    end = datetime.utcnow().replace(microsecond=0) + timedelta(minutes=2)
+    r = client.post("/api/sources/cms/generate", json={
+        "since": (end - timedelta(minutes=5)).isoformat(), "until": end.isoformat()})
+    assert r.status_code == 422 and "future" in r.json()["detail"]
