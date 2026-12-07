@@ -4,7 +4,13 @@
 /** How long before now the newest snappable log is. Keep in step with the wording in cms_client.py. */
 export const SETTLE_MINUTES = 30;
 
-export interface SnapWindow { since: Date; until: Date; clamped: boolean }
+export interface SnapWindow {
+  since: Date; until: Date; clamped: boolean
+  /** The end was moved back because the CMS has no logs for the last 30 minutes. */
+  endMoved: boolean
+  /** The start was moved forward because the range is longer than a snap may be. */
+  capped: boolean
+}
 
 /** The part of [since, until] a snap will cover, or a reason there is none. */
 export function snapWindow(
@@ -16,13 +22,14 @@ export function snapWindow(
   const end = until > newest ? newest : until;
   let start = since;
   const limit = new Date(end.getTime() - maxMinutes * 60_000);
-  if (start < limit) start = limit;
+  const capped = start < limit;
+  if (capped) start = limit;
   if (earliest) {
     const first = new Date(earliest.endsWith("Z") ? earliest : `${earliest}Z`);
     if (!Number.isNaN(first.getTime()) && start < first) start = first;
   }
   if (start >= end) return { ok: false, reason: "The CMS has no logs in this time range." };
-  return { ok: true, window: { since: start, until: end, clamped: start.getTime() !== since.getTime() || end.getTime() !== until.getTime() } };
+  return { ok: true, window: { since: start, until: end, endMoved: end.getTime() !== until.getTime(), capped, clamped: start.getTime() !== since.getTime() || end.getTime() !== until.getTime() } };
 }
 
 /** Rough size of a snap, from the one measurement we have: 5 minutes was about 63 MB (2026-12-06). */
