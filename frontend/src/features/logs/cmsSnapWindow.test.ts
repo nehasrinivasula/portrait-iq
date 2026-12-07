@@ -23,7 +23,7 @@ describe("snapWindow", () => {
     }
   });
   it("stops 30 minutes before now, where the CMS has logs, when the range runs up to now", () => {
-    const r = snapWindow(at("20:50"), new Date("2026-12-06T23:00:00Z"), 30, null, now);
+    const r = snapWindow(at("21:10"), new Date("2026-12-06T23:00:00Z"), 30, null, now);
     expect(r.ok && r.window.until).toEqual(at("21:30"));
     expect(r.ok && r.window.clamped).toBe(true);
     // a short range: the end moved back, but the length cap is not the reason
