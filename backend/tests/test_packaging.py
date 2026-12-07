@@ -931,6 +931,67 @@ def test_a_masked_export_leaves_out_an_original_file_that_is_not_text(env, tmp_p
     assert any("logs.zip" in w and "could not be scanned" in w for w in s2["warnings"])
 
 
+def test_a_large_original_file_is_still_masked_not_dropped_for_its_size(env, tmp_path, monkeypatch):
+    client, seed = env
+    monkeypatch.setattr(service, "TEXT_LIMIT", 10)             # the tool-file size limit does not apply to original logs
+    _acquired(seed, tmp_path, "big.csv", "job-1", f"{HEADER}\n" + "".join(f"row {i}\n" for i in range(500)) + f"billing ssn {SSN}\n")
+    export(client)
+    text = open_zip(client).read("logs/raw/big.csv").decode()
+    assert SSN not in text and "[REDACTED:ssn]" in text and text.count("\n") == 502
+    assert _report(client)["raw_logs"]["files"][0]["scanned"] is True
+
+
+def test_an_original_file_that_is_not_utf8_keeps_its_bytes_and_is_masked(env, tmp_path):
+    client, seed = env
+    path = tmp_path / "latin.csv"
+    path.write_bytes(f"{HEADER}\ncaf\xe9 ssn {SSN}\n".encode("latin-1"))
+    seed.add(AcquiredFileRecord(source="local", remote_id="l", name="latin.csv", status="ingested",
+                                local_path=str(path), job_id="job-1"))
+    seed.commit()
+    export(client)
+    data = open_zip(client).read("logs/raw/latin.csv")
+    assert b"caf\xe9" in data and SSN.encode() not in data
+
+
+def test_a_masked_export_says_why_a_compressed_original_was_left_out(env, tmp_path):
+    client, seed = env
+    path = tmp_path / "day.csv.gz"
+    path.write_bytes(b"\x1f\x8b\x08\x00gz")
+    seed.add(AcquiredFileRecord(source="box", remote_id="g", name="day.csv.gz", status="acquired",
+                                local_path=str(path), job_id="job-1"))
+    seed.commit()
+    s = export(client)
+    reasons = [i["reason"] for st in s["steps"] for i in st["issues"] if "day.csv.gz" in i["item"]]
+    assert reasons and ".gz file (compressed or an archive)" in reasons[0] and "masking off" in reasons[0]
+    assert "NUL" not in reasons[0] and "read as text" not in reasons[0]
+
+
+def test_two_records_for_the_same_file_put_it_in_the_zip_once(env, tmp_path):
+    client, seed = env
+    path = tmp_path / "once.csv"
+    path.write_text(f"{HEADER}\nline\n")
+    for status, rid in (("acquired", "a"), ("ingested", "b")):
+        seed.add(AcquiredFileRecord(source="local", remote_id=rid, name="once.csv", status=status,
+                                    local_path=str(path), job_id="job-1"))
+    seed.commit()
+    export(client)
+    assert [n for n in open_zip(client).namelist() if n.startswith("logs/raw/") and not n.endswith("/")] == ["logs/raw/once.csv"]
+
+
+def test_the_preview_says_how_many_original_files_there_are_and_how_many_a_masked_export_leaves_out(env, tmp_path):
+    client, seed = env
+    p = client.get("/api/jobs/job-1/package/preview").json()
+    assert (p["raw_files"], p["raw_bytes"], p["raw_masked_out"], p["raw_scan_seconds"]) == (0, 0, 0, 0)
+    _acquired(seed, tmp_path, "a.csv", "job-1", "x" * 1000)
+    gz = tmp_path / "b.csv.gz"
+    gz.write_bytes(b"\x1f\x8b" + b"y" * 98)
+    seed.add(AcquiredFileRecord(source="box", remote_id="g", name="b.csv.gz", status="acquired",
+                                local_path=str(gz), job_id="job-1"))
+    seed.commit()
+    p = client.get("/api/jobs/job-1/package/preview").json()
+    assert (p["raw_files"], p["raw_bytes"], p["raw_masked_out"]) == (2, 1100, 1)
+
+
 def test_the_raw_files_are_listed_in_the_logs_summary_and_the_contents(env, tmp_path):
     client, seed = env
     _acquired(seed, tmp_path, "mine.csv", "job-1", f"{HEADER}\nline\n")

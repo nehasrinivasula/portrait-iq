@@ -111,6 +111,10 @@ class PreviewOut(BaseModel):
     job_status: Optional[str]        # None unless a run
     finished: bool
     events: int
+    raw_files: int = 0               # original log files on disk that an export would hold
+    raw_bytes: int = 0
+    raw_masked_out: int = 0          # of those, how many a masked export leaves out (compressed or archive files)
+    raw_scan_seconds: int = 0        # rough time to scan them
     tools: list[PreviewToolOut]
     system: list[PreviewSystemOut]
     findings: int
@@ -176,6 +180,7 @@ def preview(job_id: str, db: Session = Depends(get_db), user: User = Depends(get
     return PreviewOut(
         job_id=job_id, scope=service.scope_kind(job_id), title=service.scope_title(job_id),
         job_status=job.status if job else None, finished=job is None or job.status in service.FINISHED, events=r.events,
+        **service.raw_log_summary(db, job_id, job),
         tools=tools, system=[PreviewSystemOut(**x) for x in service.system_preview(db, job)], findings=findings,
         privacy=PreviewPrivacyOut(complete_for_packaging=r.complete_for_packaging, all_scanned=r.all_scanned,
                                   ingest_complete=r.ingest_complete, flagged_events=r.flagged_events,

@@ -51,6 +51,7 @@ import json
 import logging
 import re
 import secrets
+import os
 import shutil
 import threading
 import zipfile
@@ -92,6 +93,8 @@ STEPS: list[tuple[str, str]] = [
 
 SECTIONS = ["logs", "privacy", "tools", "system", "findings"]
 TEXT_LIMIT = 50 * 1024 * 1024      # larger tool files are copied, not scanned line by line
+RAW_SCAN_BYTES_PER_SECOND = 4_600_000   # what the scanner managed on the lab (2026-12-07), for the time estimate
+RAW_LINE_CHUNK = 1 << 20              # a line longer than this is read in pieces, so one huge line cannot fill memory
 BINARY_SUFFIXES = {".pcap", ".pcapng", ".gz", ".tgz", ".zst", ".xz", ".bz2", ".7z", ".zip", ".tar", ".bin", ".png", ".jpg"}
 # An Ubuntu (apport) .crash report can carry the whole core, base64 encoded, in a "CoreDump:" field. It is
 # valid text and scans clean, so a report with one is treated like a binary dump.
@@ -549,16 +552,54 @@ def _step_logs(ctx: _Ctx, step: Step) -> None:
         ctx.status.warnings.append(w)
 
 
+def _scan_raw_text(src: Path, dest: Path, masked: bool) -> tuple[bool, ArtifactScan]:
+    """Scan one original log file line by line (no size limit: the file is never read whole). With masking on, write
+    a masked copy; otherwise copy it byte for byte. A compressed or archive file, or one with NUL bytes, cannot be
+    scanned: a masked export leaves it out, an unmasked one copies it and says it was not scanned."""
+    suffix = src.suffix.lower()
+    if suffix in BINARY_SUFFIXES:
+        why = f"{suffix} file (compressed or an archive): it cannot be scanned or masked"
+    else:
+        with src.open("rb") as fh:
+            why = "binary file (contains NUL bytes): it cannot be scanned or masked" if b"\x00" in fh.read(8192) else None
+    scan = ArtifactScan(reason=why)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if why:
+        if masked:
+            return False, scan
+        shutil.copyfile(src, dest)
+        return True, scan
+    scan.scanned = True
+    try:
+        with src.open("rb") as fh, (dest.open("wb") if masked else open(os.devnull, "wb")) as out:
+            while raw := fh.readline(RAW_LINE_CHUNK):
+                line = raw.decode("utf-8", "surrogateescape")
+                personal = scan.add_line(scan_text(line))
+                if masked:
+                    out.write((mask_text(line, personal, "message") or line).encode("utf-8", "surrogateescape"))
+    except BaseException:
+        dest.unlink(missing_ok=True)                  # never leave a half-written masked copy
+        raise
+    if not masked:
+        shutil.copyfile(src, dest)                    # byte for byte
+    return True, scan
+
+
 def _add_raw_logs(ctx: _Ctx, step: Step) -> list[dict]:
     """Copy the original log files into logs/raw/, scanned like every other file in the zip (counts only in the
     report; with masking on, personal data is masked and a file that cannot be read as text is left out)."""
     entries: list[dict] = []
     raw_dir = ctx.work / "logs" / "raw"
     used: set[str] = set()
-    for rec, src in _raw_log_files(ctx.db, ctx.scope, ctx.job):
+    files = _raw_log_files(ctx.db, ctx.scope, ctx.job)
+    total = sum(p.stat().st_size for _, p in files)
+    for i, (rec, src) in enumerate(files, 1):
         name = src.name if src.name not in used else f"{rec.id}-{src.name}"
         used.add(name)
-        ok, scan = _scan_artifact(src, raw_dir / name, ctx.status.masked)
+        if ctx.persist:         # the page polls the status: say how far along the (slow) scan is
+            step.detail = f"Scanning the original log files: {i} of {len(files)} ({total / 1e6:,.0f} MB in all; about {RAW_SCAN_BYTES_PER_SECOND / 1e6:.0f} MB a second)."
+            _save(ctx.status)
+        ok, scan = _scan_raw_text(src, raw_dir / name, ctx.status.masked)
         entries.append(_file_entry("raw_logs", name, scan, ok))
     for e in entries:
         if e["included"] and not e["scanned"]:
@@ -566,7 +607,7 @@ def _add_raw_logs(ctx: _Ctx, step: Step) -> list[dict]:
             step.issues.append(Issue(f"Original log: {e['file']}", w))
             ctx.status.warnings.append(w)
         elif not e["included"]:
-            step.issues.append(Issue(f"Original log: {e['file']}", "Left out: it could not be read as text, so it cannot be masked. "
+            step.issues.append(Issue(f"Original log: {e['file']}", f"Left out of a masked export: {e['not_scanned_reason']}. "
                                                                     "Export with masking off to include it."))
     report = _files_report(entries)
     ctx.report["raw_logs"] = report
@@ -915,8 +956,25 @@ def _raw_log_files(db: Session, scope: str, job: Optional[Job]) -> list[tuple[Ac
         q = q.where(AcquiredFileRecord.job_id == job.id)
     elif scope == UNASSIGNED:
         q = q.where(AcquiredFileRecord.job_id.is_(None))
-    out = [(r, Path(r.local_path)) for r in db.scalars(q.order_by(AcquiredFileRecord.id)).all()]
-    return [(r, p) for r, p in out if p.is_file()]
+    found, seen = [], set()
+    for r in db.scalars(q.order_by(AcquiredFileRecord.id)).all():
+        p = Path(r.local_path)
+        key = p.resolve()
+        if key in seen or not p.is_file():       # re-acquired rows can point at the same file
+            continue
+        seen.add(key)
+        found.append((r, p))
+    return found
+
+
+def raw_log_summary(db: Session, scope: str, job: Optional[Job]) -> dict:
+    """For the Export page, before anything is built: how many original files there are, how big, and how many a
+    masked export would leave out (compressed or archive files cannot be masked) and how long scanning takes."""
+    files = _raw_log_files(db, scope, job)
+    sizes = [p.stat().st_size for _, p in files]
+    return {"raw_files": len(files), "raw_bytes": sum(sizes),
+            "raw_masked_out": sum(1 for _, p in files if p.suffix.lower() in BINARY_SUFFIXES),
+            "raw_scan_seconds": round(sum(sizes) / RAW_SCAN_BYTES_PER_SECOND)}
 
 
 def system_preview(db: Session, job: Optional[Job]) -> list[dict]:

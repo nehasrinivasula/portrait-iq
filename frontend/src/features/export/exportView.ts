@@ -1,4 +1,4 @@
-import type { ExportStep, Package } from "./exportApi";
+import type { ExportStep, Package, Preview } from "./exportApi";
 
 // Pure helpers behind the Export page, kept apart so they can be tested.
 
@@ -70,3 +70,20 @@ export function formatBytes(n: number | null): string {
 export const shortHash = (h: string | null) => (h ? `${h.slice(0, 12)}…` : "—");
 
 export const isPreparing = (p: Package | null) => p?.state === "preparing";
+
+/** What the zip will hold of the original log files, said from what is on the server now (never "plus the original
+ *  files" when there are none, or when a masked export would leave them all out). */
+export function rawFilesNote(previews: Pick<Preview, "raw_files" | "raw_bytes" | "raw_masked_out" | "raw_scan_seconds">[], mask: boolean): string {
+  const files = previews.reduce((n, p) => n + p.raw_files, 0);
+  if (files === 0) return "No original log files are on the server any more, so none are included.";
+  const bytes = previews.reduce((n, p) => n + p.raw_bytes, 0);
+  const out = mask ? previews.reduce((n, p) => n + p.raw_masked_out, 0) : 0;
+  const kept = files - out;
+  const secs = previews.reduce((n, p) => n + p.raw_scan_seconds, 0);
+  const parts = [kept === 0
+    ? `None of the original log files can be included (${formatBytes(bytes)} on the server).`
+    : `${kept} original log file${kept === 1 ? "" : "s"} included (${formatBytes(bytes)} on the server).`];
+  if (out > 0) parts.push(`A masked export keeps plain-text originals only; ${out} compressed or archive file${out === 1 ? "" : "s"} (.gz, .zip) ${out === 1 ? "is" : "are"} left out. Turn masking off to include ${out === 1 ? "it" : "them"}.`);
+  if (secs >= 60) parts.push(`Scanning them takes about ${Math.round(secs / 60)} minute${Math.round(secs / 60) === 1 ? "" : "s"}.`);
+  return parts.join(" ");
+}
