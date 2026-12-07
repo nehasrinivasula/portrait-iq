@@ -82,8 +82,8 @@ export function rawFilesNote(previews: Pick<Preview, "raw_files" | "raw_bytes" |
   const secs = previews.reduce((n, p) => n + p.raw_scan_seconds, 0);
   const parts = [kept === 0
     ? `None of the original log files can be included (${formatBytes(bytes)} on the server).`
-    : `${kept} original log file${kept === 1 ? "" : "s"} included (${formatBytes(bytes)} on the server).`];
-  if (out > 0) parts.push(`A masked export keeps plain-text originals only; ${out} compressed or archive file${out === 1 ? "" : "s"} (.gz, .zip) ${out === 1 ? "is" : "are"} left out. Turn masking off to include ${out === 1 ? "it" : "them"}.`);
+    : `${mask ? "Up to " : ""}${kept} original log file${kept === 1 ? "" : "s"} included (${formatBytes(bytes)} on the server).`];
+  if (out > 0) parts.push(`A masked export keeps plain-text originals only; at least ${out} compressed or archive file${out === 1 ? "" : "s"} (.gz, .zip) ${out === 1 ? "is" : "are"} left out, and so is any other file that is not text. Turn masking off to include ${out === 1 ? "it" : "them"}.`);
   if (secs >= 60) parts.push(`Scanning them takes about ${Math.round(secs / 60)} minute${Math.round(secs / 60) === 1 ? "" : "s"}.`);
   return parts.join(" ");
 }

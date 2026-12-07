@@ -966,6 +966,32 @@ def test_a_masked_export_says_why_a_compressed_original_was_left_out(env, tmp_pa
     assert "NUL" not in reasons[0] and "read as text" not in reasons[0]
 
 
+def test_a_file_with_a_nul_byte_after_the_first_8_kb_is_left_out_of_a_masked_export(env, tmp_path):
+    client, seed = env
+    path = tmp_path / "late.log"
+    path.write_bytes(b"plain line\n" * 2000 + b"\x00\x01binary tail\n")
+    seed.add(AcquiredFileRecord(source="local", remote_id="n", name="late.log", status="ingested",
+                                local_path=str(path), job_id="job-1"))
+    seed.commit()
+    s = export(client)
+    assert "logs/raw/late.log" not in open_zip(client).namelist()
+    assert any("late.log" in i["item"] and "NUL" in i["reason"] for st in s["steps"] for i in st["issues"])
+    s2 = export(client, mask=False)
+    assert open_zip(client).read("logs/raw/late.log") == path.read_bytes()
+    assert any("late.log" in w and "could not be scanned" in w for w in s2["warnings"])
+
+
+def test_a_crash_report_with_an_embedded_core_dump_is_left_out_of_a_masked_export(env, tmp_path):
+    client, seed = env
+    path = tmp_path / "crash.log"
+    path.write_text("ProblemType: Crash\nCoreDump: base64 AAAA\n")
+    seed.add(AcquiredFileRecord(source="local", remote_id="c", name="crash.log", status="ingested",
+                                local_path=str(path), job_id="job-1"))
+    seed.commit()
+    export(client)
+    assert "logs/raw/crash.log" not in open_zip(client).namelist()
+
+
 def test_two_records_for_the_same_file_put_it_in_the_zip_once(env, tmp_path):
     client, seed = env
     path = tmp_path / "once.csv"

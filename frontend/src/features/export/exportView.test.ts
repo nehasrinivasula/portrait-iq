@@ -88,8 +88,11 @@ describe("rawFilesNote", () => {
   it("counts the files and says how big they are", () => {
     expect(rawFilesNote([raw(2), raw(1)], false)).toMatch(/^3 original log files included/);
   });
+  it("says 'up to' when masking is on, since a file that is not text is also left out", () => {
+    expect(rawFilesNote([raw(3)], true)).toMatch(/^Up to 3 original log files included/);
+  });
   it("says a masked export leaves compressed files out, and an unmasked one does not", () => {
-    expect(rawFilesNote([raw(3, 5_000_000, 2)], true)).toContain("2 compressed or archive files (.gz, .zip) are left out");
+    expect(rawFilesNote([raw(3, 5_000_000, 2)], true)).toContain("at least 2 compressed or archive files (.gz, .zip) are left out");
     expect(rawFilesNote([raw(3, 5_000_000, 2)], false)).not.toContain("left out");
   });
   it("says none can be included when a masked export would leave them all out", () => {

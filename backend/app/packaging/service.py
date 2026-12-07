@@ -552,36 +552,47 @@ def _step_logs(ctx: _Ctx, step: Step) -> None:
         ctx.status.warnings.append(w)
 
 
+class _NotText(Exception):
+    """A raw file turned out not to be text part-way through (a NUL byte, or a crash report with a core dump)."""
+
+
 def _scan_raw_text(src: Path, dest: Path, masked: bool) -> tuple[bool, ArtifactScan]:
     """Scan one original log file line by line (no size limit: the file is never read whole). With masking on, write
-    a masked copy; otherwise copy it byte for byte. A compressed or archive file, or one with NUL bytes, cannot be
-    scanned: a masked export leaves it out, an unmasked one copies it and says it was not scanned."""
+    a masked copy; otherwise copy it byte for byte. A compressed or archive file, a file with a NUL byte anywhere,
+    or a crash report with an embedded core dump cannot be scanned: a masked export leaves it out, an unmasked one
+    copies it and says it was not scanned. A line longer than RAW_LINE_CHUNK is read in pieces, so a value that
+    straddles a cut can be missed."""
     suffix = src.suffix.lower()
-    if suffix in BINARY_SUFFIXES:
-        why = f"{suffix} file (compressed or an archive): it cannot be scanned or masked"
-    else:
-        with src.open("rb") as fh:
-            why = "binary file (contains NUL bytes): it cannot be scanned or masked" if b"\x00" in fh.read(8192) else None
-    scan = ArtifactScan(reason=why)
+    scan = ArtifactScan()
+    why = f"{suffix} file (compressed or an archive): it cannot be scanned or masked" if suffix in BINARY_SUFFIXES else None
     dest.parent.mkdir(parents=True, exist_ok=True)
-    if why:
-        if masked:
-            return False, scan
-        shutil.copyfile(src, dest)
+    if why is None:
+        try:
+            with src.open("rb") as fh, (dest.open("wb") if masked else open(os.devnull, "wb")) as out:
+                while raw := fh.readline(RAW_LINE_CHUNK):
+                    if b"\x00" in raw:
+                        raise _NotText("binary file (contains NUL bytes): it cannot be scanned or masked")
+                    line = raw.decode("utf-8", "surrogateescape")
+                    if _CORE_DUMP_FIELD.match(line):
+                        raise _NotText("crash report with an embedded core dump: it cannot be scanned or masked")
+                    personal = scan.add_line(scan_text(line))
+                    if masked:
+                        out.write((mask_text(line, personal, "message") or line).encode("utf-8", "surrogateescape"))
+        except _NotText as e:
+            why = str(e)
+        except BaseException:
+            dest.unlink(missing_ok=True)              # never leave a half-written masked copy
+            raise
+    if why is None:
+        scan.scanned = True
+        if not masked:
+            shutil.copyfile(src, dest)                # byte for byte
         return True, scan
-    scan.scanned = True
-    try:
-        with src.open("rb") as fh, (dest.open("wb") if masked else open(os.devnull, "wb")) as out:
-            while raw := fh.readline(RAW_LINE_CHUNK):
-                line = raw.decode("utf-8", "surrogateescape")
-                personal = scan.add_line(scan_text(line))
-                if masked:
-                    out.write((mask_text(line, personal, "message") or line).encode("utf-8", "surrogateescape"))
-    except BaseException:
-        dest.unlink(missing_ok=True)                  # never leave a half-written masked copy
-        raise
-    if not masked:
-        shutil.copyfile(src, dest)                    # byte for byte
+    dest.unlink(missing_ok=True)
+    scan = ArtifactScan(reason=why)                   # counts from a part-read file would be misleading
+    if masked:
+        return False, scan
+    shutil.copyfile(src, dest)
     return True, scan
 
 
