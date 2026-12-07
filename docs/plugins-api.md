@@ -2,7 +2,7 @@
 
 | What it does | Method and path | Body | Returns |
 |---|---|---|---|
-| List the plugins | `GET /api/plugins` | none | `{ plugins: [{ name, display_name, description }], load_errors }` |
+| List the plugins | `GET /api/plugins` | none | `{ plugins: [{ name, display_name, description }], load_errors, live_capture }` |
 | Upload a capture (tshark import only) | `POST /api/uploads?kind=pcap` | multipart form, field `file` (.pcap or .pcapng, up to 500 MB) | `{ upload_id, kind, size_bytes }` |
 | Start a job | `POST /api/jobs?target_ip=<ip>` | JSON: `{ tools: [...], plugin_options: {...} }` | the job, with `status: "queued"` |
 | Preview run configuration | `GET /api/jobs/configuration` | none | server defaults for namespace, resource limits, and tool options, plus allowed diagnostic namespaces |
@@ -94,8 +94,8 @@ warning_events_total, notes }`. Files `kubernetes.json`, `describe.txt` and
 Copies the host's crash folder (`CORE_DUMPS_HOST_PATH`, default `/var/crash`) and
 each application container's core file folder (`CORE_DUMPS_CONTAINER_PATH`,
 default `/var/corefiles`) into the run folder. Off unless `CORE_DUMPS_ENABLED` is
-set (`CORE_DUMPS = true` in `deploy/lab.mk`). Options: `{ "reason": "..." }`,
-required, at most 500 characters; it goes in the `job_start` audit entry (redacted).
+set (`CORE_DUMPS = true` in `deploy/lab.mk`). Takes no options; the `job_start`
+audit entry records the folders it reads.
 
 How it reads them, with no exec into other pods: it lists the pods in
 `K8S_DIAGNOSTICS_NAMESPACES` (read-only) and finds the volume each container

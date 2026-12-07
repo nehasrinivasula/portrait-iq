@@ -114,21 +114,18 @@ def test_authenticated_plugins_route_is_allowed(client: TestClient, demo_credent
     assert "plugins" in response.json()
 
 
-def test_plugins_route_notes_tools_switched_off(client: TestClient, demo_credentials, monkeypatch):
+def test_plugins_route_lists_switched_off_tools_as_runnable(client: TestClient, demo_credentials, monkeypatch):
+    """A switched-off tool is not flagged in the list; the run itself is refused (configure())."""
     monkeypatch.setattr(settings, "rti_enabled", False)
     monkeypatch.setattr(settings, "k8s_diagnostics_enabled", False)
     monkeypatch.setattr(settings, "tshark_live_capture_enabled", True)
     token = login(client, demo_credentials)
-    plugins = client.get("/api/plugins", headers={"Authorization": f"Bearer {token}"}).json()["plugins"]
-    notes = {p["name"]: p["note"] for p in plugins}
-    enabled = {p["name"]: p["enabled"] for p in plugins}
+    body = client.get("/api/plugins", headers={"Authorization": f"Bearer {token}"}).json()
+    plugins = body["plugins"]
 
-    assert notes["rti"] == "Turned off on this server."
-    assert notes["kubernetes"] == "Turned off on this server." and enabled["kubernetes"] is False
-    assert notes["tshark"] is None
-    assert notes["netshoot"] is None
-    assert enabled["rti"] is False
-    assert enabled["netshoot"] is True
+    assert {"rti", "kubernetes", "tshark", "netshoot"} <= {p["name"] for p in plugins}
+    assert all(set(p) == {"name", "display_name", "description"} for p in plugins)
+    assert body["live_capture"] is True
 
 
 def test_health_is_public(client: TestClient):

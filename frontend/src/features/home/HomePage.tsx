@@ -237,8 +237,7 @@ export default function HomePage() {
   return (
     <>
       <h1>Home</h1>
-      {/* The server notes tshark only when live capture is off (orchestrator/routes.py list_plugins). */}
-      <SystemSection capture={!ok(plugins)?.plugins.find((p) => p.name === "tshark")?.note} />
+      <SystemSection capture={!!ok(plugins)?.live_capture} />
 
       <div className="home-grid">
         <Panel title="Recent runs" link={{ to: "/run", label: "Run diagnostics" }}>
@@ -300,14 +299,11 @@ export default function HomePage() {
                   <>
                     <strong>{p.display_name}</strong>
                     <span className="muted">{p.description}</span>
-                    {p.note && <span className="tool-tile-note">{p.note}</span>}
                   </>
                 );
                 return (
                   <li key={p.name}>
-                    {p.enabled
-                      ? <Link className="tool-tile" to={`/run?tool=${encodeURIComponent(p.name)}`}>{body}</Link>
-                      : <div className="tool-tile off" aria-disabled="true">{body}</div>}
+                    <Link className="tool-tile" to={`/run?tool=${encodeURIComponent(p.name)}`}>{body}</Link>
                   </li>
                 );
               })}

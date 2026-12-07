@@ -14,9 +14,6 @@ export const DURATION_PRESETS = [
 ] as const;
 export const TSHARK_DEFAULT_S = 60;
 
-/** Core dumps can hold patient data: each run needs a reason (core_dumps.py, audited). */
-export const CORE_DUMPS_REASON_MAX = 500;
-
 /** Named capture filters the backend expands (docs/plugins-api.md). */
 export const TSHARK_PRESETS = [
   { id: "rti_all", label: "All UMF RTI traffic", hint: "Domains 7, 12 and 13" },
@@ -56,7 +53,6 @@ export interface Choices {
   tshark: TsharkChoice;
   rti: RtiChoice;
   netshoot: { ports: string; dnsNames: string; extraTargets: string };
-  core_dumps: { reason: string };
 }
 
 export const defaultChoices = (): Choices => ({
@@ -66,7 +62,6 @@ export const defaultChoices = (): Choices => ({
   },
   rti: { files: {} },
   netshoot: { ports: "22, 443, 6443", dnsNames: "kubernetes.default.svc.cluster.local, axone-log-export-tcp.pm.svc.cluster.local", extraTargets: "" },
-  core_dumps: { reason: "" },
 });
 
 const splitList = (value: string) => value.split(",").map((item) => item.trim()).filter(Boolean);
@@ -109,12 +104,6 @@ export function validateChoices(selected: Set<string>, c: Choices): Record<strin
     if (missing.length === RTI_ARTIFACTS.length) errs["rti.upload"] = "Upload the Admin Console .xml and the RTI Monitor .ser.";
     else if (missing.length) errs["rti.upload"] = `Still needed: the ${missing[0].label}.`;
   }
-  if (selected.has("core_dumps")) {
-    const reason = c.core_dumps.reason.trim();
-    if (!reason) errs["core_dumps.reason"] = "Say why the core dumps are needed (it goes in the audit log).";
-    else if (reason.length > CORE_DUMPS_REASON_MAX)
-      errs["core_dumps.reason"] = `Keep the reason under ${CORE_DUMPS_REASON_MAX} characters.`;
-  }
   if (selected.has("netshoot")) {
     const ports = splitList(c.netshoot.ports);
     if (ports.length > 20 || ports.some((port) => !validPort(port)))
@@ -143,7 +132,6 @@ export function buildOptions(selected: Set<string>, c: Choices): Record<string, 
     }
   }
   if (selected.has("rti")) out.rti = { mode: "import", files: { ...c.rti.files } };
-  if (selected.has("core_dumps")) out.core_dumps = { reason: c.core_dumps.reason.trim() };
   if (selected.has("netshoot")) out.netshoot = {
     ports: splitList(c.netshoot.ports).map(Number), dns_names: splitList(c.netshoot.dnsNames),
     extra_targets: splitList(c.netshoot.extraTargets),

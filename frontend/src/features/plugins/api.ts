@@ -6,13 +6,12 @@ export interface Plugin {
   name: string;
   display_name: string;
   description: string;
-  note: string | null;   // set when the server has this tool (or part of it) switched off
-  enabled: boolean;      // false: the server refuses to run it at all
 }
 
 export interface PluginList {
   plugins: Plugin[];
   load_errors: Record<string, string>;
+  live_capture: boolean;   // tshark may capture live here (device search watches traffic)
 }
 
 export type PluginOptions = Record<string, Record<string, unknown>>;

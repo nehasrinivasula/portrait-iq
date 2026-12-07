@@ -234,13 +234,12 @@ class PluginOut(BaseModel):
     name: str
     display_name: str
     description: str
-    note: Optional[str] = None   # set when the server has this tool (or part of it) switched off
-    enabled: bool = True         # False: the server refuses to run it at all
 
 
 class PluginListOut(BaseModel):
     plugins: list[PluginOut]
     load_errors: dict[str, str] = {}   # plugins skipped at startup, and why
+    live_capture: bool = False         # tshark may capture live here (device search watches traffic)
 
 
 class RunErrorOut(BaseModel):
