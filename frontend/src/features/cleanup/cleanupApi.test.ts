@@ -90,6 +90,7 @@ describe("sign-out with CMS snaps this app built", () => {
     expect(snapWarning(1).title).toBe("1 CMS log snap built by this app is still on the CMS");
     expect(snapWarning(3).title).toBe("3 CMS log snaps built by this app are still on the CMS");
     expect(snapWarning(2).body).toContain("stay on the customer system");
+    expect(snapWarning(2).body).toContain("remembers their file names");
   });
 
   it("deletes the snaps, then signs out", async () => {

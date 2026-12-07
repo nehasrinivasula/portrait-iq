@@ -106,4 +106,8 @@ SECRETS_DIR          =
 # true lets the app ask the CMS to BUILD a snap for a window: that writes a file on a live
 # GE service (a 5-minute snap was ~63 MB), so get approval first. It also lets the app delete a
 # snap it built once an export has downloaded it (never one it did not build). Default: false.
+# A snap left on the CMS has no timeout (a pod does), so the app keeps the FILE NAMES of snaps it built
+# (nothing else) in /data/cms_left_snaps.json, outside the folders a sign-out/idle wipe empties and on the
+# data volume, so a restart does not lose them. Deleting that file or the volume forgets them: delete any
+# leftover snap by hand on the CMS first.
 # CMS_GENERATE = true

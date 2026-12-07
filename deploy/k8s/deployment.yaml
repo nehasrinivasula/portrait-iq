@@ -78,6 +78,10 @@ spec:
               value: /data/jobs
             - name: UPLOAD_DIR
               value: /data/uploads
+            # File names (only) of CMS snaps this app built, kept across a session wipe so they can still be
+            # cleaned up after a sign-out or restart. On the data volume, outside every folder the wipe empties.
+            - name: CMS_LEFT_SNAPS_FILE
+              value: /data/cms_left_snaps.json
             # Pulled and imported logs are staged here before ingestion (SCRUM-43).
             - name: STAGING_DIR
               value: /data/staging

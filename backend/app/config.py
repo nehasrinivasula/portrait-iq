@@ -178,6 +178,9 @@ class Settings(BaseSettings):
     sqlite_wal: bool = True
     # Raw output of each job, one folder per job and plugin. Gitignored:
     # captures can contain PHI/PII.
+    # File names (only) of CMS snaps this app built, kept across a session wipe so they can still be cleaned up.
+    # Not inside any folder the wipe empties; put it on the same volume as the database so it survives a restart.
+    cms_left_snaps_file: str = "./data/cms_left_snaps.json"
     job_output_dir: str = "./data/jobs"
     # Files a field engineer hands in (e.g. a hospital's .pcap).
     upload_dir: str = "./data/uploads"

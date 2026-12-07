@@ -111,8 +111,9 @@ export function snapWarning(n: number): { title: string; body: string } {
   const one = n === 1;
   return {
     title: `${n} CMS log snap${one ? "" : "s"} built by this app ${one ? "is" : "are"} still on the CMS`,
-    body: `About 63 MB per 5 minutes each. Signing out forgets that this app built ${one ? "it" : "them"}, so `
-      + `${one ? "it" : "they"} would stay on the customer system until someone deletes ${one ? "it" : "them"} there.`,
+    body: `About 63 MB per 5 minutes each. If you keep ${one ? "it" : "them"}, ${one ? "it stays" : "they stay"} on the customer system until `
+      + `you delete ${one ? "it" : "them"} with the Run page's cleanup button or someone deletes ${one ? "it" : "them"} there. `
+      + `This app remembers ${one ? "its" : "their"} file name${one ? "" : "s"} (and nothing else) after you sign out.`,
   };
 }
 

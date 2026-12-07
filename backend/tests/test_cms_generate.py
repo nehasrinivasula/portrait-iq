@@ -50,7 +50,7 @@ class FakeCms:
 
 
 @pytest.fixture
-def client(engine, staging, monkeypatch):
+def client(engine, staging, monkeypatch, tmp_path):
     Session = sessionmaker(bind=engine)
 
     def _db():
@@ -60,8 +60,7 @@ def client(engine, staging, monkeypatch):
         finally:
             session.close()
 
-    from app.sources import cms_snaps
-    cms_snaps._remembered.clear()
+    monkeypatch.setattr(settings, "cms_left_snaps_file", str(tmp_path / "left.json"))
     FakeCms.generated, FakeCms.fail_generate = [], None
     FakeCms.snaps, FakeCms.deleted, FakeCms.fail_delete = ["old.zip"], [], set()
     monkeypatch.setattr("app.sources.routes.CmsClient", FakeCms)
@@ -280,3 +279,31 @@ def test_choosing_delete_at_sign_out_removes_the_snap_before_the_wipe(client, en
     wipe.wipe(db)
     db.close()
     assert FakeCms.snaps == ["old.zip"]
+
+
+def test_the_kept_names_survive_a_backend_restart(client, engine):
+    """The names are in a file, not in memory: a restart between the wipe and the cleanup does not lose them."""
+    import importlib
+    from app.cleanup import wipe
+    from app.sources import cms_snaps
+    FakeCms.snaps.append("SerialUnknown_x_x_x_22-37-54.zip")
+    client.post("/api/sources/cms/generate", json=_window())
+    db = sessionmaker(bind=engine)()
+    wipe.wipe(db)
+    db.close()
+    importlib.reload(cms_snaps)          # a new process: nothing held in memory
+    assert cms_snaps._read_remembered() == {"SerialUnknown_x_x_x_22-37-54.zip"}
+    assert "SerialUnknown_x_x_x_22-37-54.zip" in client.get("/api/sources/cms/status").json()["built_snaps"]
+    client.post("/api/sources/cms/cleanup")
+    assert cms_snaps._read_remembered() == set()      # deleted: the file no longer lists it
+
+
+def test_the_names_file_holds_file_names_only(client, engine):
+    import json
+    from app.cleanup import wipe
+    FakeCms.snaps.append("SerialUnknown_x_x_x_22-37-54.zip")
+    client.post("/api/sources/cms/generate", json=_window())
+    db = sessionmaker(bind=engine)()
+    wipe.wipe(db)
+    db.close()
+    assert json.loads(open(settings.cms_left_snaps_file).read()) == ["SerialUnknown_x_x_x_22-37-54.zip"]
