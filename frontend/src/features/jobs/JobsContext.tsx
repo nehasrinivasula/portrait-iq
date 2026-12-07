@@ -15,7 +15,7 @@ export type LogPull =
   | { state: "done"; newFiles: number; events: number; skipped: number; sources: number }
   | { state: "error"; message: string };
 
-/** The CMS log snap asked for with the run, if any. It is built on the CMS; an unmasked export includes it. */
+/** The CMS log snap asked for with the run, if any. It is built on the CMS; an export includes it (masked, if the export is masked). */
 export type CmsSnap =
   | { state: "running"; progress?: string }
   | { state: "done"; filename: string }

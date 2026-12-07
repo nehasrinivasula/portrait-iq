@@ -367,7 +367,7 @@ export default function PluginPicker({ onStarted, locked }: {
                 : !snapPlan.ok ? snapPlan.reason
                 : <>Asks the CMS to build a zip of its logs for {Math.round((snapPlan.window.until.getTime() - snapPlan.window.since.getTime()) / 60000)} minutes
                   {snapPlan.window.clamped ? ` (the end of your range; the CMS allows at most ${cmsStatus?.max_window_minutes} minutes)` : ""}, about {estimateSnapMb(Math.round((snapPlan.window.until.getTime() - snapPlan.window.since.getTime()) / 60000))} MB.
-                  {" "}It is saved on the CMS until an export includes it (then it is deleted there), and can't be masked, so only an export with masking off includes it.</>}</span>
+                  {" "}It is saved on the CMS until an export includes it (then it is deleted there), and a masked export holds a masked copy of it.</>}</span>
             </Label.Root>
           </div>}
           {snapOffered && cmsStatus && <CmsSnapCleanup built={cmsStatus.built_snaps} onDone={refreshCms} />}

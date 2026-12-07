@@ -1111,8 +1111,19 @@ def test_a_masked_export_includes_a_masked_copy_of_the_snap(env, tmp_path, monke
     assert not any(n.startswith("cms_download") for n in zf.namelist())      # the unmasked original is not in the zip
 
 
-def test_a_masked_export_keeps_the_snap_on_the_cms_because_the_copy_is_not_all_of_it(env, tmp_path, monkeypatch):
+def test_a_masked_export_deletes_the_snap_this_app_built_from_the_cms(env, tmp_path, monkeypatch):
     _, _, deleted, _ = _snap_export(env, tmp_path, monkeypatch, {"a.log.gz": SNAP_LOG}, mask=True, built=True)
+    assert deleted == ["mine.zip"]
+
+
+def test_a_masked_export_never_deletes_a_snap_somebody_else_made(env, tmp_path, monkeypatch):
+    _, _, deleted, _ = _snap_export(env, tmp_path, monkeypatch, {"a.log.gz": SNAP_LOG}, mask=True, built=False)
+    assert deleted == []
+
+
+def test_a_snap_that_was_left_out_of_a_masked_export_is_not_deleted(env, tmp_path, monkeypatch):
+    """Refused for being unreadable: the export has no copy, so the CMS holds the only one."""
+    _, _, deleted, _ = _snap_export(env, tmp_path, monkeypatch, {}, mask=True, built=True, snap_bytes=b"PK not a zip")
     assert deleted == []
 
 

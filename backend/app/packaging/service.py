@@ -837,10 +837,10 @@ def _add_cms_snap(ctx: _Ctx, sys_dir: Path, got: dict[str, list[str]], step: Ste
                                                                     "Export with masking off to include it."))
                     ctx.status.warnings.append(f"CMS logs: {m.name} was left out because it could not be masked.")
         got["cms_logs"].append(f"system/cms_logs/{snap}")
-        # The original is deleted from the CMS only when this export holds all of it (masking off), and not before
-        # the zip exists: if the zip step fails, the snap on the CMS is the only copy.
-        if not masked:
-            ctx.after_zip.append(lambda: _delete_built_snap(ctx, client, snap))
+        # A snap this app built is deleted from the CMS once an export holds it (masked or not), and not before the
+        # zip exists: if the zip step fails, the snap on the CMS is the only copy. A snap that was left out of this
+        # export (refused above) is not deleted: nothing else has it.
+        ctx.after_zip.append(lambda: _delete_built_snap(ctx, client, snap))
     finally:
         if masked:
             original.unlink(missing_ok=True)
