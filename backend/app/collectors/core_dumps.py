@@ -5,8 +5,8 @@ container's core file folder (/var/corefiles), copied into the run folder.
 A core dump is a process's memory, so it can hold anything, patient data and
 credentials included (docs/PHI-PII-COLLECTION-POINTS.md). So:
 
-  * the collector is off unless CORE_DUMPS_ENABLED is set, and every run needs
-    a reason, which goes in the audit log (redacted, like tshark's);
+  * the collector is off unless CORE_DUMPS_ENABLED is set, and every run is
+    audited (job_start records the folders it reads);
   * binary dumps cannot be scanned or masked: a masked export leaves them out,
     an unmasked one carries them with a warning (packaging does this);
   * text crash reports (.crash) are scanned and masked like other tool files.
@@ -35,9 +35,7 @@ from typing import Any, Optional
 from app.collectors import k8s
 from app.collectors.base import Collector, CollectorResult, PluginConfigError, PluginError
 from app.config import diagnostics_namespaces, settings
-from app.secrets_loader import redact
 
-MAX_REASON_LENGTH = 500
 MAX_NODES = 10
 MAX_PODS = 500            # per namespace
 MAX_FILES = 1000          # per node: the listing comes back over exec (256 KB cap)
@@ -227,28 +225,14 @@ class CoreDumpsCollector(Collector):
         super().__init__(limits)
         self._runner = None
         self._pods: list[str] = []
-        self.reason = ""
 
     def configure(self, options):
-        opts = dict(options or {})
-        reason = opts.pop("reason", "")
-        if opts:
-            raise PluginConfigError(f"{self.name} got unexpected options: {sorted(opts)}")
+        super().configure(options)
         if not settings.core_dumps_enabled:
             raise PluginConfigError("Core dump collection can't run: CORE_DUMPS_ENABLED is not set.")
-        if not isinstance(reason, str):
-            raise PluginConfigError("core_dumps reason must be text")
-        reason = reason.strip()
-        if not reason:
-            raise PluginConfigError("Core dumps can contain patient data: give a reason to collect them.")
-        if len(reason) > MAX_REASON_LENGTH:
-            raise PluginConfigError(f"core_dumps reason is limited to {MAX_REASON_LENGTH} characters")
-        self.reason = reason
-        self.options = {"reason": reason}
 
     def audit_fields(self):
-        return {"core_dumps_reason": redact(self.reason),
-                "core_dumps_host_path": settings.core_dumps_host_path,
+        return {"core_dumps_host_path": settings.core_dumps_host_path,
                 "core_dumps_container_path": settings.core_dumps_container_path}
 
     # -- cluster reads (read-only) -------------------------------------------

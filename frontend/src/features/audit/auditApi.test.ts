@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ACTION_OPTIONS, actionLabel, actionStage, auditParams, describeEntry, emptyAuditFilter, latestOffset, parseDetail, withRange } from "./auditApi";
+import { ACTION_OPTIONS, actionLabel, actionStage, auditParams, describeEntry, emptyAuditFilter, parseDetail, withRange } from "./auditApi";
 
 describe("auditParams", () => {
   const now = new Date("2026-11-03T12:00:00.000Z");
@@ -21,13 +21,10 @@ describe("auditParams", () => {
   });
 });
 
-describe("latestOffset", () => {
-  it("is the start of the last page", () => {
-    expect(latestOffset(0, 50)).toBe(0);
-    expect(latestOffset(50, 50)).toBe(0);
-    expect(latestOffset(51, 50)).toBe(50);
-    expect(latestOffset(100, 50)).toBe(50);
-    expect(latestOffset(101, 50)).toBe(100);
+describe("newest first", () => {
+  it("asks for order=desc only when wanted, so the latest page needs no extra request", () => {
+    expect(auditParams(emptyAuditFilter(), 50, 0).has("order")).toBe(false);
+    expect(auditParams(emptyAuditFilter(), 50, 0, "desc").get("order")).toBe("desc");
   });
 });
 

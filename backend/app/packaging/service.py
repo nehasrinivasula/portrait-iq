@@ -786,7 +786,7 @@ SYSTEM_ITEMS: list[tuple[str, str, str]] = [
     ("prometheus", "Prometheus databases",
      "Run the Prometheus TSDB export tool. The archive cannot be masked, so only an unmasked export includes it."),
     ("core_dumps", "Core Dump folder files",
-     "Run the Core dump files tool (off unless CORE_DUMPS_ENABLED is set; needs a reason). Binary dumps "
+     "Run the Core dump files tool (off unless CORE_DUMPS_ENABLED is set). Binary dumps "
      "cannot be masked, so only an unmasked export includes them."),
     ("firewall", "Firewall settings (printed)",
      "Run the Firewall settings tool."),

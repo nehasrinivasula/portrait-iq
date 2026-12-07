@@ -342,3 +342,20 @@ def test_the_export_scans_timeline_json_as_text(tmp_path):
     src.write_text(json.dumps(ct.build(ct.parse_fields(sample_rows()), set()), indent=1))
     copied, scan = packaging._scan_artifact(src, tmp_path / "out" / "timeline.json", masked=True)
     assert copied and scan.scanned
+
+
+def test_ipv6_packets_use_the_ipv6_address_columns():
+    line = "\t".join(["1", f"{E0:.6f}", "", "", "5000", "443", "", "", "", "2001:db8::1", "2001:db8::2"])
+    (p,) = ct.parse_fields(line)
+    assert (p.src, p.dst) == ("2001:db8::1", "2001:db8::2")
+    assert "ipv6.src" in ct.FIELDS and "ipv6.dst" in ct.FIELDS
+
+
+def test_a_capture_cut_at_the_packet_limit_says_so(monkeypatch):
+    monkeypatch.setattr(ct, "MAX_PACKETS", 3)
+    five = "\n".join(row(i, i, tcp=(1, 2)) for i in range(1, 6))
+    packets, cut = ct.parse_fields_cut(five)
+    assert len(packets) == 3 and cut and ct.build(packets, set(), cut)["packets_truncated"] is True
+    exactly = "\n".join(row(i, i, tcp=(1, 2)) for i in range(1, 4))      # exactly the limit: nothing was left out
+    packets, cut = ct.parse_fields_cut(exactly)
+    assert len(packets) == 3 and not cut and ct.build(packets, set(), cut)["packets_truncated"] is False

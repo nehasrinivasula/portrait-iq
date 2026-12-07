@@ -184,11 +184,11 @@ def test_one_search_at_a_time(runner):
 
 
 def test_save_keeps_engineer_overrides_and_marks_missing_devices(db, runner):
-    discovery.save(db, discovery.run_discovery(20))
+    discovery.save(db, discovery.run_discovery(20), "s1")
     hub = db.query(Device).filter_by(ip_address="192.0.2.10").one()
     assert (hub.name, hub.kind, hub.reachable) == ("Hub", "hub", 1)
 
-    user = User(id="tester", name="Tester")
+    user = User(id="tester", name="Tester", session_id="s1")
     routes.update_device(hub.id, DeviceUpdate(name="Ward 4 hub"), db=db, user=user)
     other = db.query(Device).filter_by(ip_address="192.0.2.4").one()
     routes.update_device(other.id, DeviceUpdate(kind="viewer"), db=db, user=user)
@@ -197,7 +197,7 @@ def test_save_keeps_engineer_overrides_and_marks_missing_devices(db, runner):
     runner.conv = (CONV.replace("192.0.2.10:10535", "192.0.2.10:10900")   # hub now looks unknown
                    .replace("192.0.2.5:10700", "192.0.2.77:10700"))      # viewer gone
     runner.arp = ARP.replace("192.0.2.5 ", "192.0.2.77")
-    discovery.save(db, discovery.run_discovery(20))
+    discovery.save(db, discovery.run_discovery(20), "s1")
     db.refresh(hub)
     assert (hub.name, hub.kind) == ("Ward 4 hub", "hub")                 # override kept
     viewer = db.query(Device).filter_by(ip_address="192.0.2.5").one()
@@ -205,34 +205,35 @@ def test_save_keeps_engineer_overrides_and_marks_missing_devices(db, runner):
 
 
 def test_a_new_run_resets_a_stale_override_on_the_node(db, runner):
-    discovery.save(db, discovery.run_discovery(20))
+    discovery.save(db, discovery.run_discovery(20), "s1")
     node = db.query(Device).filter_by(ip_address=NODE).one()
     assert (node.kind, node.name) == ("server", "System (MiniEdge)")
 
     # Someone wrongly relabels the MiniEdge itself as a viewer.
-    user = User(id="tester", name="Tester")
+    user = User(id="tester", name="Tester", session_id="s1")
     routes.update_device(node.id, DeviceUpdate(kind="viewer"), db=db, user=user)
     db.refresh(node)
     assert (node.kind, node.overridden) == ("viewer", 1)
 
     # A new run re-asserts the node as the server and clears the stale override.
-    discovery.save(db, discovery.run_discovery(20))
+    discovery.save(db, discovery.run_discovery(20), "s1")
     db.refresh(node)
     assert (node.kind, node.name, node.overridden) == ("server", "System (MiniEdge)", 0)
 
 
 def test_discover_route_returns_evidence_and_audits(db, runner):
-    user = User(id="tester", name="Tester")
+    user = User(id="tester", name="Tester", session_id="s1")
     out = routes.discover(DiscoverRequest(duration_s=20), db=db, user=user)
     assert out.system_ip == NODE and out.traffic_checked
     hub = next(d for d in out.devices if d.kind == "hub")
     assert "RTI domain 12 (source pod)" in hub.evidence
     details = [e.detail for e in db.query(models.AuditLogEntry).filter_by(action="discover")]
     assert details[0] == "duration_s=20 sweep_subnet=False" and "found=4" in details[1]
+    assert {e.session_id for e in db.query(models.AuditLogEntry).filter_by(action="discover")} == {"s1"}
 
 
 def test_discover_route_errors(db, runner):
-    user = User(id="tester", name="Tester")
+    user = User(id="tester", name="Tester", session_id="s1")
     runner.fail_capture = True
     with pytest.raises(HTTPException) as e:
         routes.discover(DiscoverRequest(), db=db, user=user)
@@ -268,3 +269,36 @@ def test_subnet_check_is_opt_in_and_finds_quiet_devices(runner):
     assert "/dev/udp/$ip/9" in script and " 192.0.2.254;" in script and " 192.0.2.3 " not in script
     hub = next(d for d in result.devices if d.ip == "192.0.2.10")
     assert "in the system's ARP table" in hub.evidence               # already known, not "found by"
+
+
+def test_two_sessions_keep_separate_lists_even_for_the_same_ip(db, runner):
+    discovery.save(db, discovery.run_discovery(20), "A")
+    a_hub = db.query(Device).filter_by(session_id="A", ip_address="192.0.2.10").one()
+    routes.update_device(a_hub.id, DeviceUpdate(name="Ward 4 hub"), db=db,
+                         user=User(id="tester", name="Tester", session_id="A"))
+
+    # B searches and finds the same devices: B gets its own rows; A's edit and list are not touched.
+    discovery.save(db, discovery.run_discovery(20), "B")
+    assert db.query(Device).filter_by(session_id="A").count() == db.query(Device).filter_by(session_id="B").count() == 4
+    db.refresh(a_hub)
+    assert (a_hub.name, a_hub.overridden) == ("Ward 4 hub", 1)
+    b_hub = db.query(Device).filter_by(session_id="B", ip_address="192.0.2.10").one()
+    assert (b_hub.name, b_hub.overridden) == ("Hub", 0)
+
+    # B's later search that no longer sees a device marks only B's row unreachable.
+    runner.conv = CONV.replace("192.0.2.5:10700", "192.0.2.77:10700")
+    runner.arp = ARP.replace("192.0.2.5 ", "192.0.2.77")
+    discovery.save(db, discovery.run_discovery(20), "B")
+    assert db.query(Device).filter_by(session_id="B", ip_address="192.0.2.5").one().reachable == 0
+    assert db.query(Device).filter_by(session_id="A", ip_address="192.0.2.5").one().reachable == 1
+
+
+def test_a_search_that_finishes_after_another_login_still_lands_in_its_own_session(db, runner):
+    from app import auth
+    result = discovery.run_discovery(20)               # A's search is running...
+    other = User(id="tester", name="Tester", session_id="B")
+    auth.start_session(db, other)                      # ...B logs in and out meanwhile
+    auth.end_session(db, other)
+    rows = discovery.save(db, result, "A")             # ...then A's search completes
+    assert {row.session_id for row, _ in rows} == {"A"}
+    assert db.query(Device).filter_by(session_id="B").count() == 0   # nothing of A's appears in B's list

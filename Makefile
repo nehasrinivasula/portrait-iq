@@ -34,6 +34,7 @@ NODE_PORT     ?= 30080
 TSHARK_LIVE_CAPTURE ?= false
 GRAFANA_BASE_URL ?=#  in-cluster Grafana for the system-health collector (SCRUM-105); empty = off
 PROMETHEUS_TSDB_HOSTPATH ?=#  node path to the Prometheus data dir for the TSDB export (SCRUM-105); empty = off
+K8S_DIAGNOSTICS ?= false#  true to turn on Kubernetes diagnostics; make deploy then also applies read-only access to nodes and Portrait's namespace (needs mentor approval)
 CORE_DUMPS ?= false#  core dump collection (root pod reading /var/crash and /var/corefiles volumes); needs mentor approval
 CMS_BASE_URL ?=#  CMS snap API, e.g. http://axone-compute-management.compute.svc.cluster.local; empty = off
 CMS_GENERATE ?= false#  let the app build a snap on the CMS and delete the ones it built after export (writes to a live GE service); needs approval
@@ -310,10 +311,10 @@ rti-tools-image:
 # render: fill in the manifests and write config.env locally (no SSH).
 # bundle: render, then copy everything to REMOTE_DIR on the node.
 render:
-	@rm -rf $(BUNDLE_DIR) && mkdir -p $(BUNDLE_DIR)/k8s $(BUNDLE_DIR)/k8s-portrait
+	@rm -rf $(BUNDLE_DIR) && mkdir -p $(BUNDLE_DIR)/k8s $(BUNDLE_DIR)/k8s-portrait $(BUNDLE_DIR)/k8s-diagnostics
 	@cp deploy/scripts/remote.sh $(BUNDLE_DIR)/
-	@printf "NAMESPACE='%s'\nIMPORT_CMD='%s'\nTAG_CMD='%s'\nIMAGE_ALIAS_PREFIX='%s'\nLOG_EXPORT_URL='%s'\nLOG_EXPORT_SERVICE='%s'\nAPI_CHECK_HOUR='%s'\nPORTRAIT_NAMESPACE='%s'\n" \
-		"$(NAMESPACE)" "$(IMPORT_CMD)" "$(TAG_CMD)" "$(IMAGE_ALIAS_PREFIX)" "$(LOG_EXPORT_URL)" "$(LOG_EXPORT_SERVICE)" "$(API_CHECK_HOUR)" "$(LOG_EXPORT_NAMESPACE)" > $(BUNDLE_DIR)/config.env
+	@printf "NAMESPACE='%s'\nIMPORT_CMD='%s'\nTAG_CMD='%s'\nIMAGE_ALIAS_PREFIX='%s'\nLOG_EXPORT_URL='%s'\nLOG_EXPORT_SERVICE='%s'\nAPI_CHECK_HOUR='%s'\nPORTRAIT_NAMESPACE='%s'\nK8S_DIAGNOSTICS='%s'\n" \
+		"$(NAMESPACE)" "$(IMPORT_CMD)" "$(TAG_CMD)" "$(IMAGE_ALIAS_PREFIX)" "$(LOG_EXPORT_URL)" "$(LOG_EXPORT_SERVICE)" "$(API_CHECK_HOUR)" "$(LOG_EXPORT_NAMESPACE)" "$(K8S_DIAGNOSTICS)" > $(BUNDLE_DIR)/config.env
 	@image=$$(cat $(BUILD_DIR)/image.ref 2>/dev/null || echo "$(IMAGE_NAME):unbuilt"); \
 	fimage=$$(cat $(BUILD_DIR)/frontend-image.ref 2>/dev/null || echo "$(FRONTEND_IMAGE_NAME):unbuilt"); \
 	for f in deploy/k8s/*.yaml; do \
@@ -326,15 +327,18 @@ render:
 		    -e "s|__TSDB_VIEWER_GRAFANA_IMAGE__|$(TSDB_VIEWER_GRAFANA_IMAGE)|" \
 		    -e "s|__GRAFANA_BASE_URL__|$(GRAFANA_BASE_URL)|" \
 		    -e "s|__PROMETHEUS_TSDB_HOSTPATH__|$(PROMETHEUS_TSDB_HOSTPATH)|" \
-		    -e "s|__CORE_DUMPS__|$(CORE_DUMPS)|" \
+		    -e "s|__CORE_DUMPS__|$(CORE_DUMPS)|" -e "s|__K8S_DIAGNOSTICS__|$(K8S_DIAGNOSTICS)|" \
 		    -e "s|__CMS_BASE_URL__|$(CMS_BASE_URL)|" -e "s|__CMS_GENERATE__|$(CMS_GENERATE)|" \
 		    -e "s|__PROMETHEUS_TSDB_URL__|$(PROMETHEUS_TSDB_URL)|" -e "s|__FIREWALL_SSH_HOST_KEY__|$(FIREWALL_SSH_HOST_KEY)|" \
 		    -e "s|__DIAGNOSTICS_NAMESPACES__|$(DIAGNOSTICS_NAMESPACES)|" \
 		    -e "s|__RTI__|$(RTI)|" -e "s|__RTI_IMAGE__|$(RTI_IMAGE)|" -e "s|__RTI_QOS_FILE__|$(RTI_QOS_FILE)|" -e "s|__RTI_PEER__|$(RTI_PEER)|" -e "s|__RTI_SECURITY_SECRET__|$(RTI_SECURITY_SECRET)|" -e "s|__RTI_SDDS_DIR__|$(RTI_SDDS_DIR)|" "$$f" > $(BUNDLE_DIR)/k8s/$$(basename $$f); \
 	done
-	@for f in deploy/k8s-portrait/*.yaml; do \
-		sed -e "s|__NAMESPACE__|$(NAMESPACE)|" "$$f" > $(BUNDLE_DIR)/k8s-portrait/$$(basename $$f); \
-	done
+	@# Access outside our namespace is only bundled when Kubernetes diagnostics is switched on.
+	@if [ "$(K8S_DIAGNOSTICS)" = true ]; then \
+		for d in k8s-portrait k8s-diagnostics; do for f in deploy/$$d/*.yaml; do \
+			sed -e "s|__NAMESPACE__|$(NAMESPACE)|" "$$f" > $(BUNDLE_DIR)/$$d/$$(basename $$f); \
+		done; done; \
+	fi
 
 bundle: render
 	$(SSH) $(NODE) mkdir -p -m 700 $(REMOTE_DIR)

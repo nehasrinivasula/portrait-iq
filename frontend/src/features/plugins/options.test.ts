@@ -26,16 +26,11 @@ describe("validateChoices / buildOptions", () => {
     expect(buildOptions(new Set(["prometheus_tsdb"]), c).prometheus_tsdb).toBeUndefined();
   });
 
-  it("requires a reason for core dumps and sends it trimmed", () => {
+  it("sends no options for core dumps", () => {
     const c = defaultChoices();
     const sel = new Set(["core_dumps"]);
-    expect(validateChoices(sel, c)["core_dumps.reason"]).toMatch(/audit log/);
-    c.core_dumps.reason = "x".repeat(501);
-    expect(validateChoices(sel, c)["core_dumps.reason"]).toMatch(/500 characters/);
-    c.core_dumps.reason = "  Ticket 42: view pod crashed  ";
     expect(validateChoices(sel, c)).toEqual({});
-    expect(buildOptions(sel, c)).toEqual({ core_dumps: { reason: "Ticket 42: view pod crashed" } });
-    expect(buildOptions(new Set(["netshoot"]), c).core_dumps).toBeUndefined();
+    expect(buildOptions(sel, c).core_dumps).toBeUndefined();
   });
 
   it("requires an uploaded capture for tshark import", () => {

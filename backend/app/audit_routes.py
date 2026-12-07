@@ -1,5 +1,6 @@
 """Reviewer-facing, authenticated audit timeline API (SCRUM-36)."""
 from datetime import datetime, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func
@@ -42,6 +43,7 @@ def list_audit_log(
     until: datetime | None = None,
     limit: int = Query(100, ge=1, le=MAX_AUDIT_LIMIT),
     offset: int = Query(0, ge=0),
+    order: Literal["asc", "desc"] = Query("asc", description="asc: oldest first (default). desc: newest first."),
     db: Session = Depends(get_db),
     user: User = Depends(get_active_user),
 ):
@@ -76,8 +78,12 @@ def list_audit_log(
         query = query.filter(AuditLogEntry.timestamp < normalized_until)
 
     total = query.with_entities(func.count(AuditLogEntry.id)).scalar() or 0
+    if order == "desc":
+        ordering = (AuditLogEntry.timestamp.desc(), AuditLogEntry.id.desc())
+    else:
+        ordering = (AuditLogEntry.timestamp.asc(), AuditLogEntry.id.asc())
     entries = (
-        query.order_by(AuditLogEntry.timestamp.asc(), AuditLogEntry.id.asc())
+        query.order_by(*ordering)
         .offset(offset)
         .limit(limit)
         .all()

@@ -283,22 +283,23 @@ def auto_name(kind: str, ip: str) -> str:
     return AUTO_NAMES.get(kind, "Device")
 
 
-def save(db: Session, result: Discovery) -> list[tuple[Device, Found]]:
-    """Upsert by IP. A device the engineer edited keeps their name and role
-    (D-7); every device not seen this time is marked not reachable.
+def save(db: Session, result: Discovery, session_id: str | None) -> list[tuple[Device, Found]]:
+    """Upsert by (session, IP): each login session has its own list, so a search in one never
+    changes another's. A device the engineer edited keeps their name and role
+    (D-7); every device of this session not seen this time is marked not reachable.
 
     The node itself is the exception: it is the system this tool runs on, so its
     identity is authoritative. Each run re-asserts it as the server and clears
     any stale manual override on its IP (you can't relabel the MiniEdge as a
     hub/viewer device)."""
-    by_ip = {d.ip_address: d for d in db.query(Device).all()}
+    by_ip = {d.ip_address: d for d in db.query(Device).filter(Device.session_id == session_id)}
     out = []
     seen = set()
     for f in result.devices:
         row = by_ip.get(f.ip)
         is_node = bool(result.node_ip) and f.ip == result.node_ip
         if row is None:
-            row = Device(ip_address=f.ip, name=auto_name(f.kind, f.ip), kind=f.kind)
+            row = Device(ip_address=f.ip, name=auto_name(f.kind, f.ip), kind=f.kind, session_id=session_id)
             db.add(row)
         elif is_node or not row.overridden:
             row.kind = f.kind

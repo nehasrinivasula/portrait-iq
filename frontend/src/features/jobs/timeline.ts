@@ -42,6 +42,7 @@ export type Timeline = {
     events: CaptureEvent[];
     events_total: number;
     truncated: boolean;
+    packets_truncated?: boolean;     // only the first packets of a very large capture were read
   };
   logs: { first: string | null; last: string | null; items: LogEvent[]; total: number; shown: number };
   window: { start: string; end: string } | null;

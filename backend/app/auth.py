@@ -15,12 +15,13 @@ from dataclasses import dataclass
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.audit import log_action
 from app.config import settings
 from app.db import get_db
-from app.models import SessionActivity
+from app.models import Device, SessionActivity
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -177,14 +178,39 @@ def get_current_user(
 SESSION_LOCKED_DETAIL = "Session locked. Log in again to unlock."
 
 
+def clear_discovery_devices(db: Session, session_id: str | None) -> None:
+    """Drop ONE login session's Connect/discovery devices (its rows in the `devices` table). The list is
+    session-scoped: kept for the life of that login so the Connect page works, and wiped when that session
+    ends (logout or idle lock). Other sessions' rows are never touched, so a second login or logout cannot
+    erase the first one's list. Rows with no owner (made before devices were scoped) go too. The
+    log-source registry (KnownDevice) is a separate store and is left alone."""
+    owned = (Device.session_id == session_id) if session_id else Device.session_id.is_(None)
+    db.query(Device).filter(owned | Device.session_id.is_(None)).delete(synchronize_session=False)
+
+
+def drop_dead_sessions_devices(db: Session, now: float) -> None:
+    """Remove devices whose session is no longer live: it has no activity record, is locked, or has been
+    idle past the timeout. Covers a session that ended without a later request to lock it (or a discovery
+    that finished after its login ended). Live sessions' devices are untouched."""
+    live = select(SessionActivity.session_id).where(
+        SessionActivity.locked_at.is_(None),
+        SessionActivity.last_active_at >= now - settings.session_idle_timeout_seconds)
+    db.query(Device).filter(Device.session_id.is_(None) | Device.session_id.not_in(live)).delete(
+        synchronize_session=False)
+
+
 def start_session(db: Session, user: User) -> None:
     """Record a new login session as active now. Call after the token is
     issued, so ``user.session_id`` is set. Also drops rows whose tokens
-    have certainly expired, so the table does not grow without bound."""
+    have certainly expired, so the table does not grow without bound, and
+    removes discovery devices left behind by sessions that are no longer
+    live. A live session's devices are not touched by someone else's login."""
     now = time.time()
     horizon = max(settings.auth_token_ttl_seconds, settings.session_idle_timeout_seconds)
     db.query(SessionActivity).filter(SessionActivity.last_active_at < now - horizon).delete()
     db.merge(SessionActivity(session_id=user.session_id, user_id=user.id, last_active_at=now))
+    db.flush()
+    drop_dead_sessions_devices(db, now)
     db.commit()
 
 
@@ -211,6 +237,7 @@ def end_session(db: Session, user: User) -> None:
                                last_active_at=time.time(), locked_at=time.time()))
     elif row.locked_at is None:
         row.locked_at = time.time()
+    clear_discovery_devices(db, user.session_id)   # sign-out ends this session, so its discovery devices go with it
     db.commit()
 
 
@@ -242,6 +269,9 @@ def is_locked(db: Session, user: User) -> bool:
         row.locked_at = now
     else:
         return False
+    # The session has just ended (no record, or gone idle): wipe its own discovery devices once, here,
+    # on the same transition that locks it and audits the lock.
+    clear_discovery_devices(db, user.session_id)
     db.commit()
     log_action(db, user.id, "session_lock", detail=reason, session_id=user.session_id)
     return True

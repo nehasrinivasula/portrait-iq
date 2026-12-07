@@ -1,0 +1,29 @@
+# Node status for Kubernetes diagnostics, READ only (get and list on nodes, nothing else).
+# Nodes are cluster-scoped, so this is a ClusterRole: it changes access on GE's cluster.
+# Applied by `make deploy` only when K8S_DIAGNOSTICS = true in deploy/lab.mk (get the
+# mentors' approval first); removed again by a deploy with it off, and by `make undeploy`.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: portrait-iq-node-reader
+  labels:
+    app.kubernetes.io/name: portrait-iq
+rules:
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: portrait-iq-node-reader
+  labels:
+    app.kubernetes.io/name: portrait-iq
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: portrait-iq-node-reader
+subjects:
+  - kind: ServiceAccount
+    name: portrait-iq
+    namespace: __NAMESPACE__

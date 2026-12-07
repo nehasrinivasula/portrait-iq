@@ -41,20 +41,27 @@ export function withRange(f: AuditFilter, now: Date = new Date()): AuditFilter {
 }
 
 /** Query string for a filter. Empty fields are left out. */
-export function auditParams(f: AuditFilter, limit: number, offset: number): URLSearchParams {
+export function auditParams(f: AuditFilter, limit: number, offset: number, order: "asc" | "desc" = "asc"): URLSearchParams {
   const p = new URLSearchParams();
   if (f.action.trim()) p.set("action", f.action.trim());
   if (f.since) p.set("since", f.since);
   p.set("limit", String(limit));
   p.set("offset", String(offset));
+  if (order === "desc") p.set("order", "desc");
   return p;
 }
 
-/** Offset of the last page, so the newest entries show first (the server lists oldest first). */
-export const latestOffset = (total: number, limit: number) => (total <= limit ? 0 : Math.floor((total - 1) / limit) * limit);
+export const getAudit = (f: AuditFilter, limit: number, offset: number, order: "asc" | "desc" = "asc") =>
+  apiFetch<AuditPage>(`/api/audit?${auditParams(f, limit, offset, order)}`);
 
-export const getAudit = (f: AuditFilter, limit: number, offset: number) =>
-  apiFetch<AuditPage>(`/api/audit?${auditParams(f, limit, offset)}`);
+/**
+ * The newest `limit` entries in one request (the server's order=desc), put back oldest-first with the
+ * offset they have in the oldest-first list, so Older and Newer keep working from them.
+ */
+export async function getLatestAudit(f: AuditFilter, limit: number): Promise<AuditPage> {
+  const page = await getAudit(f, limit, 0, "desc");
+  return { ...page, items: [...page.items].reverse(), offset: Math.max(0, page.total - page.items.length) };
+}
 
 /** The sections of the export's audit.json, in the order things happen. */
 export type AuditStage = "Setup" | "Run" | "Results" | "Cleanup" | "Export";

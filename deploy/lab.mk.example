@@ -67,6 +67,11 @@ NODE_PORT            = 30080
 # are process memory and can contain patient data. Mentor approval first.
 # Default: false.
 # CORE_DUMPS           = true
+# Kubernetes diagnostics: true to turn on, then make deploy. Off by default because it
+# adds READ-ONLY access outside our namespace (the nodes, and pods and events in
+# Portrait's namespace). Get the mentors' approval first. Setting it back to false
+# and deploying again removes that access. Default: false.
+# K8S_DIAGNOSTICS      = true
 # UMF RTI: true to turn on, false to turn off, then make deploy. Needs GE's
 # rtitools image imported on the node (k3s ctr images import --local <tar>);
 # RTI_IMAGE is the name it was saved under. Default: false.

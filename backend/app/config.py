@@ -95,6 +95,9 @@ class Settings(BaseSettings):
     # The node's SSH host key ("ssh-ed25519 AAAA...", from its /etc/ssh/*.pub). With it set,
     # the connection is checked against this key only, so it works in a pod with no known_hosts.
     firewall_ssh_host_key: str | None = None
+    # Off unless the lab turned it on (K8S_DIAGNOSTICS in deploy/lab.mk): reading Portrait's namespace and
+    # the nodes needs access the mentors have to approve (least impact, R-3).
+    k8s_diagnostics_enabled: bool = False
     # Namespaces the Kubernetes diagnostics tool reads (pods, events), comma-separated.
     # Empty: ours (tools_namespace) and Portrait's pm. Read-only RBAC for each is in
     # deploy/k8s/tool-rbac.yaml and deploy/k8s-portrait/.

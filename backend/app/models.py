@@ -31,6 +31,9 @@ class Device(Base):
     ip_address = Column(String, nullable=False)
     reachable = Column(Integer, default=0)          # 0/1, set by discovery
     overridden = Column(Integer, default=0)          # 1 if a user edited an auto-filled value
+    # The login session this row belongs to (SCRUM discovery is session-scoped). Every read,
+    # edit, discovery save and cleanup filters on it, so one login never sees or wipes another's list.
+    session_id = Column(String, nullable=True, index=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 

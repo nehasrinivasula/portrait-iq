@@ -105,7 +105,7 @@ export default function PluginPicker({ onStarted, locked }: {
         setPlugins(offered); setSkipped(r.load_errors);
         // Deep link from Home (/run?tool=netshoot): preselect that tool if this form offers it.
         const linked = params.get("tool");
-        if (linked && offered.some((p) => p.name === linked && p.enabled)) setSelected(new Set([linked]));
+        if (linked && offered.some((p) => p.name === linked)) setSelected(new Set([linked]));
       })
       .catch((e) => setLoadError(messageFor(e)));
     listSources()
@@ -309,7 +309,7 @@ export default function PluginPicker({ onStarted, locked }: {
                     upload={rtiUpload} onFiles={onRtiFiles} onRemove={onRtiRemove} />
                 )}
                 {on && p.name === "prometheus_tsdb" && <PrometheusTsdbOptions />}
-                {on && p.name === "core_dumps" && <CoreDumpsOptions uid={uid} choices={choices} onChoices={setChoices} errors={fieldErrors} />}
+                {on && p.name === "core_dumps" && <CoreDumpsOptions />}
                 {on && p.name === "netshoot" && <div className="plugin-options">
                   {([
                     ["Ports", "ports", "ports"], ["DNS names", "dnsNames", "dnsNames"],

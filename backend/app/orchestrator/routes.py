@@ -163,43 +163,41 @@ def list_plugins(user: User = Depends(get_unlocked_user)):
     get_unlocked_user (checks the idle lock but does not count as
     activity). SCRUM-122."""
     reg = get_registry()
-    # Tools the server has switched off, so the UI can say so before a run is refused.
-    notes = {}
-    if not settings.rti_enabled:
-        notes["rti"] = "Turned off on this server."
-    if not settings.tshark_live_capture_enabled:
-        notes["tshark"] = "Live capture is turned off on this server. Importing a capture file still works."
+    # Every tool is listed as runnable: one the server has switched off (RTI, Kubernetes
+    # diagnostics, core dumps, tshark live capture) is refused with a plain reason when a run starts.
     return PluginListOut(
         plugins=[
-            PluginOut(name=p.name, display_name=p.display_name or p.name, description=p.description,
-                      note=notes.get(p.name), enabled=not (p.name == "rti" and not settings.rti_enabled))
+            PluginOut(name=p.name, display_name=p.display_name or p.name, description=p.description)
             for p in reg.all()
         ],
         load_errors=reg.load_errors,
+        live_capture=settings.tshark_live_capture_enabled,
     )
 
 
 @router.get("/devices", response_model=list[DeviceOut])
 def list_devices(db: Session = Depends(get_db), user: User = Depends(get_active_user)):
     log_action(db, user.id, "devices_view", detail="", session_id=user.session_id)
-    return db.query(Device).all()
+    return db.query(Device).filter(Device.session_id == user.session_id).all()
 
 
 @router.post("/discover", response_model=DiscoveryOut)
 def discover(req: DiscoverRequest, db: Session = Depends(get_db), user: User = Depends(get_active_user)):
     """Find the hub, viewers and other devices on the system's network (D-3).
     Takes about duration_s plus pod start-up; one search at a time."""
-    log_action(db, user.id, "discover", detail=f"duration_s={req.duration_s} sweep_subnet={req.sweep_subnet}")
+    log_action(db, user.id, "discover", detail=f"duration_s={req.duration_s} sweep_subnet={req.sweep_subnet}",
+               session_id=user.session_id)
     try:
         result = discovery.run_discovery(req.duration_s, sweep=req.sweep_subnet)
     except discovery.DiscoveryBusy as e:
         raise HTTPException(409, str(e))
     except PluginError as e:
         raise HTTPException(502, f"Device search failed: {e}")
-    rows = discovery.save(db, result)
+    rows = discovery.save(db, result, user.session_id)
     log_action(db, user.id, "discover", detail=(
         f"system={result.node_ip} found={len(rows)} "
-        f"kinds={sorted({row.kind for row, _ in rows})} traffic={result.captured}"))
+        f"kinds={sorted({row.kind for row, _ in rows})} traffic={result.captured}"),
+        session_id=user.session_id)
     return DiscoveryOut(
         system_ip=result.node_ip, traffic_checked=result.captured, notes=result.notes,
         devices=[DiscoveredDeviceOut(**DeviceOut.model_validate(row).model_dump(), evidence=f.evidence)
@@ -211,8 +209,8 @@ def discover(req: DiscoverRequest, db: Session = Depends(get_db), user: User = D
 def update_device(device_id: str, req: DeviceUpdate, db: Session = Depends(get_db),
                   user: User = Depends(get_active_user)):
     """Correct a discovered name or role (D-7). Later searches keep it."""
-    device = db.get(Device, device_id)
-    if device is None:
+    device = db.query(Device).filter(Device.id == device_id, Device.session_id == user.session_id).first()
+    if device is None:   # also another session's device: not found, so its id is not confirmed
         raise HTTPException(404, "device not found")
     changes = req.model_dump(exclude_none=True)
     if not changes:
@@ -223,7 +221,8 @@ def update_device(device_id: str, req: DeviceUpdate, db: Session = Depends(get_d
         setattr(device, key, value.strip() if isinstance(value, str) else value)
     device.overridden = 1
     db.commit()
-    log_action(db, user.id, "device_update", detail=f"device={device_id} ip={device.ip_address} fields={sorted(changes)}")
+    log_action(db, user.id, "device_update", detail=f"device={device_id} ip={device.ip_address} fields={sorted(changes)}",
+               session_id=user.session_id)
     return device
 
 

@@ -2,7 +2,7 @@
 
 | What it does | Method and path | Body | Returns |
 |---|---|---|---|
-| List the plugins | `GET /api/plugins` | none | `{ plugins: [{ name, display_name, description }], load_errors }` |
+| List the plugins | `GET /api/plugins` | none | `{ plugins: [{ name, display_name, description }], load_errors, live_capture }` |
 | Upload a capture (tshark import only) | `POST /api/uploads?kind=pcap` | multipart form, field `file` (.pcap or .pcapng, up to 500 MB) | `{ upload_id, kind, size_bytes }` |
 | Start a job | `POST /api/jobs?target_ip=<ip>` | JSON: `{ tools: [...], plugin_options: {...} }` | the job, with `status: "queued"` |
 | Preview run configuration | `GET /api/jobs/configuration` | none | server defaults for namespace, resource limits, and tool options, plus allowed diagnostic namespaces |
@@ -62,13 +62,15 @@ The page is `/jobs/{id}/timeline`, linked from the tshark result.
 
 `kind` is `hub`, `viewer`, `server` (the system the tool runs on) or `unknown`. A search runs one short-lived pod on the system: it reads the ARP table and, when live capture is on, watches the system's own traffic for `duration_s`. A device using RTI domain 12 (source pod) ports is listed as the hub, domain 13 (view pod) as a viewer. Only addresses and ports leave the pod. One search at a time (409 while one runs).
 
+The device list is **session-scoped**: each login session has its own list. `GET /api/devices`, `PATCH /api/devices/{id}` and the discovery search only see and change the caller's own rows (another session's device id returns 404). A session's list is wiped when that session ends (logout or the idle lock); a new login never touches another live session's list and only sweeps devices of sessions that are no longer live. So `overridden` corrections (D-7) are kept across searches within a session, but nothing is retained to the next login. (The log-source registry at `GET /api/sources/devices` is a separate, retained store.)
+
 ## Kubernetes diagnostics (`kubernetes`)
 
 A read-only snapshot of the cluster for troubleshooting. Select `kubernetes` in
 `tools`; it takes no options. It starts no pod and changes nothing: it only lists
 nodes, and pods and events in the namespaces in `K8S_DIAGNOSTICS_NAMESPACES`
-(default: ours and Portrait's `pm`). RBAC: `deploy/k8s/tool-rbac.yaml` and
-`deploy/k8s-portrait/`.
+(default: ours and Portrait's `pm`). Off unless `K8S_DIAGNOSTICS_ENABLED` is set (`K8S_DIAGNOSTICS = true` in `deploy/lab.mk`); it needs read access outside our namespace, which the mentors approve. RBAC: `deploy/k8s/tool-rbac.yaml`,
+`deploy/k8s-diagnostics/` (the node ClusterRole) and `deploy/k8s-portrait/`.
 
 | Collected | Never collected |
 |---|---|
@@ -92,8 +94,8 @@ warning_events_total, notes }`. Files `kubernetes.json`, `describe.txt` and
 Copies the host's crash folder (`CORE_DUMPS_HOST_PATH`, default `/var/crash`) and
 each application container's core file folder (`CORE_DUMPS_CONTAINER_PATH`,
 default `/var/corefiles`) into the run folder. Off unless `CORE_DUMPS_ENABLED` is
-set (`CORE_DUMPS = true` in `deploy/lab.mk`). Options: `{ "reason": "..." }`,
-required, at most 500 characters; it goes in the `job_start` audit entry (redacted).
+set (`CORE_DUMPS = true` in `deploy/lab.mk`). Takes no options; the `job_start`
+audit entry records the folders it reads.
 
 How it reads them, with no exec into other pods: it lists the pods in
 `K8S_DIAGNOSTICS_NAMESPACES` (read-only) and finds the volume each container

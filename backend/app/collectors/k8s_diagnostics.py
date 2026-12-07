@@ -29,8 +29,8 @@ from typing import Any, Optional
 from kubernetes.client.exceptions import ApiException
 
 from app.collectors import k8s
-from app.collectors.base import Collector, CollectorResult, PluginError
-from app.config import diagnostics_namespaces
+from app.collectors.base import Collector, CollectorResult, PluginConfigError, PluginError
+from app.config import diagnostics_namespaces, settings
 from app.privacy.scanner import category_group, mask_text, scan_text
 
 MAX_NODES = 50
@@ -173,7 +173,8 @@ def _pod(p) -> dict:
         "ready": conditions.get("Ready") == "True",
         "ready_count": f"{sum(c['ready'] for c in containers)}/{len(containers)}",
         "restarts": sum(c["restarts"] for c in containers),
-        "labels": dict(_get(p, "metadata.labels") or {}),
+        # Labels are cluster-written free text too: masked like messages (keys are names, kept).
+        "labels": {str(k): _safe(v, 253) for k, v in (_get(p, "metadata.labels") or {}).items()},
         "containers": containers,
     }
 
@@ -265,6 +266,11 @@ class KubernetesCollector(Collector):
     display_name = "Kubernetes diagnostics"
     description = ("Read-only snapshot of the cluster: node and pod status, restart counts, "
                    "events and describe output.")
+
+    def configure(self, options: dict) -> None:
+        super().configure(options)
+        if not settings.k8s_diagnostics_enabled:
+            raise PluginConfigError("Kubernetes diagnostics is turned off on this server (K8S_DIAGNOSTICS_ENABLED).")
 
     def run(self, target_ip: str) -> CollectorResult:
         out_dir = self.require_output_dir()
