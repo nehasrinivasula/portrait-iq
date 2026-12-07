@@ -34,7 +34,7 @@ class AuthError(HTTPException):
         self.code = code
 
 
-NOT_CONFIGURED_DETAIL = "Demo authentication is not configured."
+NOT_CONFIGURED_DETAIL = "Sign-in isn't set up on this server (the demo login settings are missing). Ask whoever looks after Portrait IQ to set them up."
 
 
 @dataclass

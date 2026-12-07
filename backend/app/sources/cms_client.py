@@ -4,7 +4,12 @@ generate and delete. delete() removes the one snap it is told to; the app only n
 Checked against the lab's axone-compute-management service on 2026-12-06: the endpoints need no login, the list
 is a JSON array of filenames, startdate is plain text, and generate answers at once with plain text naming the
 new snap ("... submitted successfully: <name>.zip"); the snap shows up in the list a few seconds later. A snap is
-a ZIP (not a tar), about 63 MB for 5 minutes of logs."""
+a ZIP (not a tar), about 63 MB for 5 minutes of logs.
+
+Checked again on 2026-12-07: a snap holds whole hourly files (.log.gz: kube-apiserver audit, infra/axone/compute
+pods, edge host, systemd, kernel), so a window that crosses an hour has two of each and size follows the hours
+touched, not the minutes (49 MB for a 5-minute window across 15:00 and 16:00). A window ending in the last ~10
+minutes answered 404 CMS_1011 "No log files present in the given period"; one ending 30 minutes ago was fine."""
 import re
 import time
 from datetime import datetime, timezone
@@ -32,6 +37,15 @@ def newest(snaps: list[str]) -> str | None:
     if not snaps:
         return None
     return max(snaps, key=lambda n: ((m.group(1), m.group(2)) if (m := _MADE_AT.search(n)) else ("", ""), n))
+
+
+def _no_logs_in_window(resp: httpx.Response) -> bool:
+    """The CMS's own "nothing to package for that period" answer (404, code CMS_1011). Only that known code is
+    recognised; no other part of an error body is ever passed on."""
+    try:
+        return resp.status_code == 404 and resp.json().get("code") == "CMS_1011"
+    except (ValueError, AttributeError):
+        return False
 
 
 class CmsClient:
@@ -68,6 +82,13 @@ class CmsClient:
                                    json={"startdatetime": _stamp(start), "enddatetime": _stamp(end)})
             resp.raise_for_status()
             text = resp.text.strip()
+        except httpx.HTTPStatusError as e:
+            if _no_logs_in_window(e.response):
+                raise SourceError(
+                    "The CMS has no log files for that window yet. Its newest logs are not ready for a while "
+                    "(a window ending 10 minutes ago had none; one ending 30 minutes ago did). "
+                    "Choose a window that ended at least 30 minutes ago.") from None
+            raise SourceError(f"The CMS did not accept the snap request ({type(e).__name__}).") from None
         except httpx.HTTPError as e:
             raise SourceError(f"The CMS did not accept the snap request ({type(e).__name__}).") from None
         m = _GENERATED_NAME.search(text)

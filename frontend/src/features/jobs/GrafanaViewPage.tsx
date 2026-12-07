@@ -24,7 +24,7 @@ export default function GrafanaViewPage() {
 
   async function stop() {
     setBusy(true);
-    try { await stopViewer(); setRunning({ active: false }); } catch { setError("Couldn't stop the viewer."); }
+    try { await stopViewer(); setRunning({ active: false }); } catch { setError("Couldn't stop the viewer. Try again; it also stops by itself when its time limit runs out."); }
     finally { setBusy(false); }
   }
 

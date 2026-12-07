@@ -53,6 +53,21 @@ def test_generate_reports_an_http_error_without_the_body():
     assert "secret" not in str(e.value)
 
 
+def test_generate_explains_a_window_the_cms_has_no_logs_for():
+    body = {"code": "CMS_1011", "message": "Sprsnap logfile not found", "details": "No log files present in the given period"}
+    with pytest.raises(SourceError) as e:
+        _client(lambda req: httpx.Response(404, json=body)).generate(datetime(2026, 12, 6, 20), datetime(2026, 12, 6, 21))
+    assert "no log files for that window yet" in str(e.value) and "at least 30 minutes ago" in str(e.value)
+    assert "CMS_1011" not in str(e.value)        # only our own wording is passed on
+
+
+def test_a_404_with_another_code_is_the_plain_error():
+    with pytest.raises(SourceError) as e:
+        _client(lambda req: httpx.Response(404, json={"code": "OTHER", "details": "secret internals"})).generate(
+            datetime(2026, 12, 6, 20), datetime(2026, 12, 6, 21))
+    assert "did not accept" in str(e.value) and "secret" not in str(e.value)
+
+
 def test_wait_for_polls_until_the_snap_is_listed():
     lists = [[], [], ["a.zip"]]
     c = _client(lambda req: httpx.Response(200, json=lists.pop(0)))

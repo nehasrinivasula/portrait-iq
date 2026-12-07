@@ -130,3 +130,24 @@ def open_text(path: Path):
     undecodable byte (replaced instead), and newline='' so the csv module
     can handle quoted fields that span lines."""
     return open(path, encoding="utf-8-sig", errors="replace", newline="")
+
+
+# The short codes parsers give report.reject(), in words a person can read (the codes stay as they are in the
+# database; this is only for messages).
+REJECT_WORDS = {
+    "bad_timestamp": "a time that could not be read",
+    "no_timestamp_prefix": "no time at the start of the line",
+    "wrong_field_count": "the wrong number of columns",
+    "csv_error": "damaged CSV rows",
+    "invalid_event": "values that did not fit the log format",
+}
+
+
+def describe_rejects(reasons) -> str:
+    """"Most common problems: a time that could not be read (12 rows), the wrong number of columns (3 rows)."
+    Counts only; never row text."""
+    top = sorted(reasons.items(), key=lambda kv: -kv[1])[:3]
+    if not top:
+        return ""
+    parts = [f"{REJECT_WORDS.get(code, code.replace('_', ' '))} ({n:,} row{'s' if n != 1 else ''})" for code, n in top]
+    return "Most common problems: " + ", ".join(parts) + "."

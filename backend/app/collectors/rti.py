@@ -191,14 +191,14 @@ class RtiCollector(Collector):
         if unknown:
             raise PluginConfigError(f"rti run mode does not accept options: {unknown}")
         if not settings.rti_enabled:
-            raise PluginConfigError("UMF RTI can't run: GE's rtitools image is missing.")
+            raise PluginConfigError("UMF RTI can't run: GE's rtitools image is missing from this system. Ask whoever looks after Portrait IQ to load it; your other tools still work.")
         domain = options.get("domain", self.DEFAULT_DOMAIN)
         if domain not in DOMAINS or isinstance(domain, bool):
-            raise PluginConfigError(f"rti domain must be one of {list(DOMAINS)}")
+            raise PluginConfigError(f"RTI domain (domain) must be one of {list(DOMAINS)}.")
         duration_s = options.get("duration_s", self.DEFAULT_DURATION_S)
         if (not isinstance(duration_s, int) or isinstance(duration_s, bool)
                 or not 10 <= duration_s <= self.MAX_DURATION_S):
-            raise PluginConfigError(f"rti duration_s must be a whole number from 10 to {self.MAX_DURATION_S}")
+            raise PluginConfigError(f"RTI capture length (duration_s) must be a whole number of seconds from 10 to {self.MAX_DURATION_S}.")
         self.domain, self.duration_s = domain, duration_s
         self.artifact = self.upload_id = None
         self.files = {}
@@ -230,10 +230,10 @@ class RtiCollector(Collector):
             kind, _ext, label = ARTIFACTS[artifact]
             if not uploads.is_valid_id(upload_id):
                 raise PluginConfigError(
-                    f"rti import mode needs the upload_id returned by POST /api/uploads?kind={kind}"
+                    f"Upload the {label} first (POST /api/uploads?kind={kind}), then pass its upload_id."
                 )
             if not uploads.exists(upload_id, kind):
-                raise PluginConfigError(f"rti: no uploaded {label} with that upload_id")
+                raise PluginConfigError(f"The uploaded {label} isn't on the server any more (no upload with that upload_id). Upload it again.")
         self.files = dict(files)
         if "files" in options:
             self.artifact = self.upload_id = None
@@ -309,7 +309,7 @@ class RtiCollector(Collector):
         if res.exit_code != 0:
             raise PluginError(
                 f"could not write the RTI QoS override into pod {self._pod}",
-                safe_reason="The RTI diagnostic could not be prepared.",
+                safe_reason="The RTI diagnostic could not be prepared. Run it again; if it keeps failing, tell whoever looks after Portrait IQ.",
             )
 
     def run(self, target_ip: str) -> CollectorResult:
@@ -317,7 +317,7 @@ class RtiCollector(Collector):
         if self.mode == "import":   # ingest an uploaded GUI export; no target, pod or network
             return self._import(out_dir)
         if not is_host(target_ip):
-            raise PluginError(f"rti: target {target_ip!r} is not an IP address or host name")
+            raise PluginError(f"The target {target_ip!r} is not an IP address or host name. Use something like 192.168.0.3 or lab-pc.local.")
         if self._pod:            # run() again after a partial failure: start clean
             self.cleanup()
 
@@ -370,7 +370,7 @@ class RtiCollector(Collector):
             reason = lines[-1][:200] if lines else f"exit code {res.exit_code}"
             raise PluginError(
                 f"rtiddsspy failed ({reason})",
-                safe_reason="The RTI diagnostic could not be completed.",
+                safe_reason="The RTI diagnostic could not be completed. Run it again; if it keeps failing, tell whoever looks after Portrait IQ.",
             )
 
         found = summarize(stdout)
@@ -561,14 +561,14 @@ def summarize_admin_console(xml_bytes: bytes) -> dict:
     if _XML_DTD.search(xml_bytes):
         raise PluginError(
             "rti: the uploaded XML declares a DTD or entities, which are not processed",
-            safe_reason="The uploaded Admin Console file could not be read.",
+            safe_reason="The uploaded Admin Console file could not be read. Export it again from Admin Console (File ▸ Export Discovery Data) and upload the new file.",
         )
     try:
         root = ET.fromstring(xml_bytes)
     except ET.ParseError:
         raise PluginError(
             "rti: the uploaded file is not valid XML",
-            safe_reason="The uploaded Admin Console file is not valid XML.",
+            safe_reason="The uploaded Admin Console file is not valid XML. Export it again from Admin Console (File ▸ Export Discovery Data) and upload the new file.",
         ) from None
 
     participants: list[dict] = []
@@ -659,7 +659,7 @@ def summarize_monitor_session(ser_bytes: bytes) -> dict:
     except javaser.JavaSerError as e:
         raise PluginError(
             f"rti: the uploaded Monitor session could not be read: {e}",
-            safe_reason="The uploaded RTI Monitor file could not be read.",
+            safe_reason="The uploaded RTI Monitor file could not be read. Save it again from RTI Monitor (File ▸ Save) and upload the new file.",
         ) from None
 
     version = items[0] if items and isinstance(items[0], str) else None

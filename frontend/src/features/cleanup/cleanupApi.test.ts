@@ -118,3 +118,19 @@ describe("sign-out with CMS snaps this app built", () => {
     expect(signOut).not.toHaveBeenCalled();
   });
 });
+
+describe("error wording", () => {
+  it("says the same thing everywhere when the server cannot be reached, and what to do", async () => {
+    const { UNREACHABLE, ApiError, errorText } = await import("../../api");
+    expect(new ApiError(0, UNREACHABLE, "network").message).toBe(UNREACHABLE);
+    expect(errorText(new ApiError(0, UNREACHABLE, "network"))).toContain("try again");
+    expect(UNREACHABLE).toContain("wait a minute");
+  });
+
+  it("shows the server's own words when it answered, and a next step otherwise", async () => {
+    const { ApiError, errorText } = await import("../../api");
+    expect(errorText(new ApiError(404, "That run isn't here any more."))).toBe("That run isn't here any more.");
+    expect(errorText(new Error("boom"))).toBe("Something went wrong. Try again.");
+    expect(errorText(null, "Couldn't save. Try again.")).toBe("Couldn't save. Try again.");
+  });
+});

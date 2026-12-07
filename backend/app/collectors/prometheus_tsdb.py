@@ -30,6 +30,7 @@ import shlex
 
 import httpx
 
+from app.messages import ASK_ADMIN_SET
 from app.collectors import k8s
 from app.collectors.base import Collector, CollectorResult, PluginConfigError, PluginError
 from app.config import settings
@@ -127,11 +128,11 @@ class PrometheusTsdbCollector(Collector):
             raise PluginConfigError(f"{self.name} takes no options; got {sorted(options)}")
         if not settings.prometheus_tsdb_hostpath:
             raise PluginConfigError(
-                "Prometheus TSDB export can't run: PROMETHEUS_TSDB_HOSTPATH is not set.")
+                f"Prometheus TSDB export can't run: PROMETHEUS_TSDB_HOSTPATH is not set. {ASK_ADMIN_SET}")
         if not settings.prometheus_tsdb_prometheus_url:
             raise PluginConfigError(
                 "Prometheus TSDB export can't run: PROMETHEUS_TSDB_PROMETHEUS_URL is not set "
-                "(needed to take a snapshot over the admin API).")
+                f"(needed to take a snapshot over the admin API). {ASK_ADMIN_SET}")
         if settings.prometheus_tsdb_compressor not in _COMPRESSORS:
             raise PluginConfigError(
                 f"prometheus_tsdb compressor must be one of {sorted(_COMPRESSORS)}; "
@@ -163,14 +164,14 @@ class PrometheusTsdbCollector(Collector):
         except (httpx.HTTPError, ValueError):
             raise PluginError(
                 "prometheus_tsdb: could not reach Prometheus for a snapshot",
-                safe_reason="Could not reach Prometheus to take a snapshot.") from None
+                safe_reason="Could not reach Prometheus to take a snapshot. Check that Prometheus is running in the cluster, then run it again.") from None
         name = (data.get("data") or {}).get("name") if isinstance(data, dict) else None
         if r.status_code != 200 or not name:
             detail = (data.get("error") if isinstance(data, dict) else None) or f"HTTP {r.status_code}"
             raise PluginError(
                 f"prometheus_tsdb: snapshot not created ({detail})",
                 safe_reason="Prometheus would not take a snapshot "
-                            "(its admin API may be disabled).")
+                            "(its admin API may be disabled). Ask whoever looks after Portrait IQ to turn the admin API on.")
         name = str(name)
         if not _SNAPSHOT_NAME.fullmatch(name):
             # The name ends up in `rm -rf /snaps/<name>`: never let it be a path.
@@ -288,7 +289,7 @@ class PrometheusTsdbCollector(Collector):
                         f"node (under the snapshots directory); delete it by hand.")
                 raise PluginError(
                     f"{e}; snapshot {snap} left behind",
-                    safe_reason=(getattr(e, "safe_reason", None) or "Could not export the Prometheus database.") + left,
+                    safe_reason=(getattr(e, "safe_reason", None) or "Could not export the Prometheus database. Run it again.") + left,
                 ) from e
             raise
 
@@ -296,7 +297,7 @@ class PrometheusTsdbCollector(Collector):
         if not artifact.exists() or artifact.stat().st_size == 0:
             raise PluginError(
                 f"prometheus_tsdb produced no archive at {artifact}",
-                safe_reason="The Prometheus export produced no file.")
+                safe_reason="The Prometheus export produced no file. Run it again; if it keeps failing, the node may be short of disk space.")
         size = artifact.stat().st_size
         return CollectorResult(
             tool=self.name,

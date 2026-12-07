@@ -2,10 +2,10 @@ import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "rea
 import * as Checkbox from "@radix-ui/react-checkbox";
 import * as Label from "@radix-ui/react-label";
 import { useSearchParams } from "react-router-dom";
-import { ApiError } from "../../api";
+import { ApiError, UNREACHABLE } from "../../api";
 import type { TaskProgress } from "../tasks/tasksApi";
 import { acquireCmsForJob, acquireForJob, generateCmsSnap, getCmsStatus, listSources, type AcquisitionResult, type CmsSnapResult, type CmsStatus } from "../logs/logsApi";
-import { estimateSnapMb, snapWindow } from "../logs/cmsSnapWindow";
+import { SETTLE_MINUTES, SNAP_FATE, estimateSnapMb, snapWindow } from "../logs/cmsSnapWindow";
 import CmsSnapCleanup from "./CmsSnapCleanup";
 import TimeFramePicker from "../logs/TimeFramePicker";
 import { defaultTimeFrame, resolveTimeFrame, toApi } from "../logs/timeframe";
@@ -32,7 +32,7 @@ const Check = () => (
 /** A message the field engineer can act on from a failed request. */
 const messageFor = (err: unknown) =>
   err instanceof ApiError
-    ? err.status === 0 ? "Can't reach the server. Check the connection and try again."
+    ? err.status === 0 ? UNREACHABLE
       : typeof err.message === "string" ? err.message : "The server rejected the request."
     : "Something went wrong. Try again.";
 
@@ -116,7 +116,7 @@ export default function PluginPicker({ onStarted, locked }: {
         const category = src?.options?.cms_event_category?.[0];
         setCmsCategory(category ?? null);
       })
-      .catch(() => { setLogsReason("Couldn't check the log sources."); setLogsOn(false); });
+      .catch(() => { setLogsReason("Couldn't check the log sources, so log collection is unavailable. Reload the page to try again."); setLogsOn(false); });
     getCmsStatus().then(setCmsStatus).catch(() => undefined);   // no CMS info: the snap option just isn't offered
   }, []);
   const refreshCms = () => { getCmsStatus().then(setCmsStatus).catch(() => undefined); };
@@ -366,8 +366,9 @@ export default function PluginPicker({ onStarted, locked }: {
               <span className="muted">{snapPlan === null ? "Choose a valid time range first."
                 : !snapPlan.ok ? snapPlan.reason
                 : <>Asks the CMS to build a zip of its logs for {Math.round((snapPlan.window.until.getTime() - snapPlan.window.since.getTime()) / 60000)} minutes
-                  {snapPlan.window.clamped ? ` (the end of your range; the CMS allows at most ${cmsStatus?.max_window_minutes} minutes)` : ""}, about {estimateSnapMb(Math.round((snapPlan.window.until.getTime() - snapPlan.window.since.getTime()) / 60000))} MB.
-                  {" "}It is saved on the CMS until an export includes it (then it is deleted there), and can't be masked, so only an export with masking off includes it.</>}</span>
+                  {snapPlan.window.capped ? ` (the end of your range; the CMS allows at most ${cmsStatus?.max_window_minutes} minutes)` : ""}, about {estimateSnapMb(Math.round((snapPlan.window.until.getTime() - snapPlan.window.since.getTime()) / 60000))} MB.
+                  {snapPlan.window.endMoved ? <>{" "}It ends {SETTLE_MINUTES} minutes before now because the CMS has no logs for the last {SETTLE_MINUTES} minutes.</> : null}
+                  {" "}It is saved on the CMS until an export includes it. {SNAP_FATE}</>}</span>
             </Label.Root>
           </div>}
           {snapOffered && cmsStatus && <CmsSnapCleanup built={cmsStatus.built_snaps} onDone={refreshCms} />}

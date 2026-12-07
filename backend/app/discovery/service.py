@@ -241,11 +241,11 @@ def _discover(duration_s: int, sweep: bool) -> Discovery:
                 "-a", f"duration:{duration_s}", "-f", f"host {node_ip}", "-w", "/tmp/d.pcapng",
             ], duration_s + 60)
             if res.exit_code != 0:
-                raise PluginError("the traffic capture for device discovery failed")
+                raise PluginError("The traffic capture for the device search failed. Search again; if it keeps failing, tell whoever looks after Portrait IQ.")
             conv = runner.exec(name, ["tshark", "-n", "-r", "/tmp/d.pcapng", "-q",
                                       "-z", "conv,udp", "-z", "conv,tcp"], 120)
             if conv.exit_code != 0:
-                raise PluginError("could not summarize the discovery capture")
+                raise PluginError("The device search captured traffic but could not read it. Search again; if it keeps failing, tell whoever looks after Portrait IQ.")
             peers = parse_conversations(conv.stdout, node_ip)
         elif not capture:
             notes.append("Live capture is off here, so devices come from the ARP table only and "
@@ -271,7 +271,7 @@ def _discover(duration_s: int, sweep: bool) -> Discovery:
 def _read_arp(runner, name: str) -> dict[str, str]:
     arp = runner.exec(name, ["cat", "/proc/net/arp"], 30)
     if arp.exit_code != 0:
-        raise PluginError("could not read the system's ARP table")
+        raise PluginError("The device search could not read the system's network table. Search again; if it keeps failing, tell whoever looks after Portrait IQ.")
     return parse_arp(arp.stdout)
 
 

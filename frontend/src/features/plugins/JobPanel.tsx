@@ -65,7 +65,7 @@ export default function JobPanel() {
           <strong>CMS log snap</strong>
           {cmsSnap.state === "running" && (cmsSnap.progress ?? "Asking the CMS to build it…")}
           {cmsSnap.state === "error" && cmsSnap.message}
-          {cmsSnap.state === "done" && <>Built on the CMS. It is a zip that can't be masked, so only an export with masking off includes it. It is removed from the CMS once an export has it.</>}
+          {cmsSnap.state === "done" && <>Built on the CMS. Its text files are scanned, and a masked export holds a masked copy of it. It is removed from the CMS once an export has it.</>}
         </div>
       )}
 

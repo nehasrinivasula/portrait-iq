@@ -138,29 +138,30 @@ class TsharkCollector(Collector):
                 raise PluginConfigError(
                     "tshark live capture is turned off here: it needs a host-network pod with "
                     "raw-socket rights on the customer's node, which the site must approve. "
-                    "Use mode 'import' with a capture from hospital IT instead."
+                    "Use mode 'import' with a capture from hospital IT instead, or ask whoever looks after Portrait IQ to "
+                    "turn live capture on once the site has approved it."
                 )
             duration_s = options.get("duration_s", self.DEFAULT_DURATION_S)
             if (not isinstance(duration_s, int) or isinstance(duration_s, bool)
                     or not 5 <= duration_s <= self.MAX_DURATION_S):
                 raise PluginConfigError(
-                    f"tshark duration_s must be a whole number of seconds from 5 to {self.MAX_DURATION_S}"
+                    f"Capture length (duration_s) must be a whole number of seconds from 5 to {self.MAX_DURATION_S}."
                 )
             interface = options.get("interface", self.DEFAULT_INTERFACE)
             if not isinstance(interface, str) or not self.INTERFACE_PATTERN.match(interface):
-                raise PluginConfigError("tshark interface must be an interface name such as eth0 or any")
+                raise PluginConfigError("Capture interface (interface) must be a name such as eth0, or any.")
             # A filter is required: a live capture never takes everything on
             # the customer's network, which could include logins and PHI.
             if ("filter_preset" in options) == ("capture_filter" in options):
                 raise PluginConfigError(
-                    f"tshark live capture needs exactly one of filter_preset "
-                    f"({', '.join(FILTER_PRESETS)}) or capture_filter"
+                    f"Live capture needs exactly one of filter_preset ({', '.join(FILTER_PRESETS)}) or "
+                    "capture_filter: a quick filter or a custom one, not both and not neither."
                 )
             if "filter_preset" in options:
                 preset = options["filter_preset"]
                 if not isinstance(preset, str) or preset not in FILTER_PRESETS:
                     raise PluginConfigError(
-                        f"tshark filter_preset must be one of: {', '.join(FILTER_PRESETS)}"
+                        f"Quick capture filter (filter_preset) must be one of: {', '.join(FILTER_PRESETS)}."
                     )
                 capture_filter = FILTER_PRESETS[preset]
             else:
@@ -170,17 +171,17 @@ class TsharkCollector(Collector):
                 capture_filter = capture_filter.strip()
                 if not self.FILTER_PATTERN.match(capture_filter):
                     raise PluginConfigError(
-                        "tshark capture_filter may only use letters, digits, spaces and "
-                        ". : / ( ) ! = < > & | [ ] -"
+                        "The capture filter (capture_filter) may only use letters, digits, spaces and "
+                        ". : / ( ) ! = < > & | [ ] -. Remove any other characters."
                     )
         else:
             upload_id = options.get("upload_id")
             if not uploads.is_valid_id(upload_id):
                 raise PluginConfigError(
-                    "tshark import mode needs the upload_id returned by POST /api/uploads?kind=pcap"
+                    "Choose a capture file to import: upload it first (POST /api/uploads?kind=pcap) and pass its upload_id."
                 )
             if not uploads.exists(upload_id, "pcap"):
-                raise PluginConfigError("tshark: no uploaded capture with that upload_id")
+                raise PluginConfigError("That capture file isn't on the server any more (no upload with that upload_id). Upload it again.")
 
         self.mode = mode
         self.headers_only = headers_only
@@ -303,7 +304,7 @@ class TsharkCollector(Collector):
             last = redact(res.stderr.strip().splitlines()[-1][:200]) if res.stderr.strip() else ""
             raise PluginError(
                 f"tshark capture failed ({why}) {last}".strip(),
-                safe_reason="The network capture could not be completed.",
+                safe_reason="The network capture could not be completed. Check the interface and filter, then run it again.",
             )
         self._runner.read_file(self._pod, "/tmp/capture.pcapng", dest, max_bytes=(max_mb + 1) * 1024 * 1024)
 

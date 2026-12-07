@@ -17,6 +17,7 @@ import secrets
 from pathlib import Path
 from typing import BinaryIO
 
+from app.messages import UPLOAD_GONE
 from app.config import settings
 
 ID_PATTERN = re.compile(r"^[0-9a-f]{32}$")
@@ -51,7 +52,7 @@ def is_valid_id(value) -> bool:
 
 def path_for(upload_id: str, kind: str) -> Path:
     if not is_valid_id(upload_id) or kind not in KINDS:
-        raise UploadError("unknown upload")
+        raise UploadError(UPLOAD_GONE)
     return Path(settings.upload_dir) / f"{upload_id}.{kind}"
 
 

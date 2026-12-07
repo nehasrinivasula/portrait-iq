@@ -6,6 +6,7 @@ from typing import Callable, Optional
 
 from sqlalchemy.orm import Session
 
+from app.messages import ASK_ADMIN
 from app.models import BackgroundTask
 from app.tasks.service import task_params
 
@@ -82,7 +83,7 @@ def run_cms_generate(db: Session, task: BackgroundTask, progress) -> tuple[dict,
 
     p = task_params(task)
     if not settings.cms_base_url or not settings.cms_generate_enabled:
-        raise SourceError("Generating CMS snaps is not turned on.")
+        raise SourceError(f"Building CMS snaps is turned off on this server (CMS_GENERATE_ENABLED). {ASK_ADMIN}")
     start, end = datetime.fromisoformat(p["since"]), datetime.fromisoformat(p["until"])
     window = f"{p['since']} to {p['until']}"
     client = CmsClient(settings.cms_base_url, timeout=settings.axone_timeout_seconds)

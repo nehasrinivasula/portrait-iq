@@ -19,6 +19,7 @@ import json
 
 import httpx
 
+from app.messages import ASK_ADMIN_SET
 from app.collectors.base import Collector, CollectorResult, PluginConfigError, PluginError
 from app.config import settings
 
@@ -142,7 +143,7 @@ class GrafanaHealthCollector(Collector):
         if options:
             raise PluginConfigError(f"grafana_health takes no options; got {sorted(options)}")
         if not settings.grafana_base_url:
-            raise PluginConfigError("Grafana health can't run: GRAFANA_BASE_URL is not set.")
+            raise PluginConfigError(f"Grafana health can't run: GRAFANA_BASE_URL is not set. {ASK_ADMIN_SET}")
         self.options = {}
 
     def _make_client(self) -> GrafanaClient:
@@ -162,7 +163,7 @@ class GrafanaHealthCollector(Collector):
         except Exception as e:  # noqa: BLE001  one vetted line out; detail stays in logs
             raise PluginError(
                 f"grafana: could not reach Grafana at {settings.grafana_base_url} ({type(e).__name__})",
-                safe_reason="Could not reach Grafana to collect system health.",
+                safe_reason="Could not reach Grafana to collect system health. Check that Grafana is running in the cluster, then run it again.",
             ) from None
 
         # Data source: list, pick the Prometheus one, check its health.

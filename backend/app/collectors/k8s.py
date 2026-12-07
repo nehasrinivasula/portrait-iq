@@ -209,7 +209,7 @@ class PodRunner:
         except ApiException as e:
             raise PluginError(
                 f"could not create the {tool} pod: {_api_message(e)}",
-                safe_reason="Could not start the diagnostic's pod.",
+                safe_reason="Could not start the diagnostic's pod. The system may be busy or short of memory: wait a minute, then run it again.",
             ) from None
 
     def create_manifest(self, *, name: str, tool: str, job_id: str | None,
@@ -246,7 +246,7 @@ class PodRunner:
         except ApiException as e:
             raise PluginError(
                 f"could not create the {tool} pod: {_api_message(e)}",
-                safe_reason="Could not start the viewer's pod.",
+                safe_reason="Could not start the viewer's pod. The system may be busy or short of memory: wait a minute, then run it again.",
             ) from None
 
     def read_pod_ip(self, name: str) -> str | None:
@@ -259,7 +259,7 @@ class PodRunner:
                 return None
             raise PluginError(
                 f"could not read pod {name}: {_api_message(e)}",
-                safe_reason="Could not check on the viewer's pod.",
+                safe_reason="Could not check on the viewer's pod. Run it again; if it keeps failing, tell whoever looks after Portrait IQ.",
             ) from None
         return getattr(pod.status, "pod_ip", None) or None
 
@@ -274,7 +274,7 @@ class PodRunner:
             except ApiException as e:
                 raise PluginError(
                     f"could not read pod {name}: {_api_message(e)}",
-                    safe_reason="Could not check on the diagnostic's pod.",
+                    safe_reason="Could not check on the diagnostic's pod. Run it again; if it keeps failing, tell whoever looks after Portrait IQ.",
                 ) from None
             phase = pod.status.phase
             if phase == "Running":
@@ -282,13 +282,13 @@ class PodRunner:
             if phase in ("Succeeded", "Failed"):
                 raise PluginError(
                     f"pod {name} stopped before the tool ran ({phase})",
-                    safe_reason="The diagnostic's pod stopped before the tool could run.",
+                    safe_reason="The diagnostic's pod stopped before the tool could run. Run it again; if it keeps failing, tell whoever looks after Portrait IQ.",
                 )
             if time.monotonic() >= deadline:
                 why = _pending_reason(pod) or phase or "unknown"
                 raise PluginError(
                     f"pod {name} did not start within {timeout_s}s: {why}",
-                    safe_reason="The diagnostic's pod did not start in time.",
+                    safe_reason="The diagnostic's pod did not start in time. The system may be busy or short of memory: wait a minute, then run it again.",
                 )
             self._sleep(2)
 
@@ -320,7 +320,7 @@ class PodRunner:
                 return
             raise PluginError(
                 f"could not delete pod {name}: {_api_message(e)}",
-                safe_reason="Could not remove the diagnostic's pod.",
+                safe_reason="Could not remove the diagnostic's pod. It stops by itself when its time limit runs out, and the sign-out dialog can remove it.",
             ) from None
 
     def wait_gone(self, name: str, timeout_s: int) -> bool:
@@ -398,7 +398,7 @@ class PodRunner:
             dest.unlink(missing_ok=True)
             raise PluginError(
                 f"copying {path} out of pod {name} failed: {err.text()[:200]}",
-                safe_reason="Could not copy the diagnostic's output out of its pod.",
+                safe_reason="Could not copy the diagnostic's output out of its pod. Run it again; if it keeps failing, tell whoever looks after Portrait IQ.",
             )
         return size
 
@@ -414,7 +414,7 @@ class PodRunner:
         except ApiException as e:
             raise PluginError(
                 f"could not run {argv[0]} in pod {name}: {_api_message(e)}",
-                safe_reason="Could not run the diagnostic inside its pod.",
+                safe_reason="Could not run the diagnostic inside its pod. Run it again; if it keeps failing, tell whoever looks after Portrait IQ.",
             ) from None
         deadline = time.monotonic() + timeout_s
         try:

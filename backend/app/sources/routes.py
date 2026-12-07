@@ -10,7 +10,7 @@ HTTP surface for log acquisition (SCRUM-43). Mounted at /api/sources.
 """
 import shutil
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.messages import ASK_ADMIN, ASK_ADMIN_SET, RUN_GONE
 from app.audit import log_action
 from app.auth import User, get_active_user
 from app.config import settings
@@ -157,7 +158,7 @@ def _start(db: Session, source: LogSource, user: User, req: AcquireRequest, *,
     fetching and ingesting - which can take minutes and a lot of CPU - run in the worker (app/tasks), so the API
     stays responsive. A problem found there fails the task with a message the page shows."""
     if req.job_id and db.get(Job, req.job_id) is None:
-        raise HTTPException(404, "job not found")
+        raise HTTPException(404, RUN_GONE)
     try:
         since, until = resolve_window(req.since, req.until, default_lookback=source.default_lookback)
         status = source.is_configured()
@@ -192,7 +193,7 @@ def _cms_event_category() -> int:
     if category is None:
         raise HTTPException(
             409,
-            "CMS collection is not configured. Ask GE to confirm the CMS event-category code, then set AXONE_CMS_EVENT_CATEGORY.",
+            "CMS log rows are not set up yet: GE has not confirmed the CMS event-category code (AXONE_CMS_EVENT_CATEGORY). The other log sources still work; ask GE for the code and whoever looks after Portrait IQ to set it.",
         )
     return category
 
@@ -283,15 +284,22 @@ def generate_cms_snap(req: CmsGenerateRequest, db: Session = Depends(get_db), us
     since, until = _utc_naive(req.since), _utc_naive(req.until)
     window = f"request=generate window={since.isoformat()} to {until.isoformat()}"
     if not settings.cms_base_url:
-        raise _cms_refused(db, user, 409, "The CMS is not set up. Set CMS_BASE_URL first.", window)
+        raise _cms_refused(db, user, 409, f"The CMS address is not set on this server (CMS_BASE_URL). {ASK_ADMIN_SET}", window)
     if not settings.cms_generate_enabled:
-        raise _cms_refused(db, user, 409, "Building CMS snaps is not turned on. It needs approval, then CMS_GENERATE_ENABLED.", window)
+        raise _cms_refused(db, user, 409, "Building CMS snaps is turned off on this server (CMS_GENERATE_ENABLED). It writes to the customer's CMS, so it needs approval first. " + ASK_ADMIN, window)
+    # The page's "now" is the engineer's laptop clock; the server's can be a little behind it (the lab node was
+    # 2 minutes behind). An end time ahead of the server's clock by no more than the skew allowance is pulled back
+    # to the server's now; anything further ahead is really in the future and is refused.
+    now = datetime.utcnow()
+    if now < until <= now + timedelta(seconds=settings.cms_generate_clock_skew_seconds):
+        until = now.replace(microsecond=0)
+        window += f" sent_end={until.isoformat()}"      # the audit row shows both the requested end and the one sent
     if until <= since:
         raise _cms_refused(db, user, 422, "The end time must be after the start time.", window)
     limit = settings.cms_generate_max_window_minutes
     if (until - since).total_seconds() > limit * 60:
         raise _cms_refused(db, user, 422, f"Choose a window of at most {limit} minutes; longer snaps get very large.", window)
-    if until > datetime.utcnow():
+    if until > now:
         raise _cms_refused(db, user, 422, "The end time is in the future.", window)
     try:
         earliest = CmsClient(settings.cms_base_url, timeout=10).earliest()
@@ -319,9 +327,9 @@ def cleanup_cms_snaps(db: Session = Depends(get_db), user: User = Depends(get_ac
     never touched). Writes to a live GE service, so it needs the same switch as building a snap. Every delete,
     and every refused request, is in the audit log."""
     if not settings.cms_base_url:
-        raise _cms_refused(db, user, 409, "The CMS is not set up. Set CMS_BASE_URL first.", "request=cleanup")
+        raise _cms_refused(db, user, 409, f"The CMS address is not set on this server (CMS_BASE_URL). {ASK_ADMIN_SET}", "request=cleanup")
     if not settings.cms_generate_enabled:
-        raise _cms_refused(db, user, 409, "Deleting CMS snaps is not turned on. It needs approval, then CMS_GENERATE_ENABLED.", "request=cleanup")
+        raise _cms_refused(db, user, 409, "Deleting CMS snaps is turned off on this server (CMS_GENERATE_ENABLED). It changes the customer's CMS, so it needs approval first. " + ASK_ADMIN, "request=cleanup")
     client = CmsClient(settings.cms_base_url, timeout=settings.axone_timeout_seconds)
     try:
         listed = set(client.list_snaps())

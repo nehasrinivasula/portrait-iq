@@ -86,15 +86,15 @@ class NetshootCollector(Collector):
             raise PluginConfigError(f"netshoot does not accept options: {unknown}")
         ports = self._list(options, "ports", self.DEFAULT_PORTS)
         if not all(isinstance(p, int) and not isinstance(p, bool) and 1 <= p <= 65535 for p in ports):
-            raise PluginConfigError("netshoot ports must be whole numbers from 1 to 65535")
+            raise PluginConfigError("Ports to check (ports) must be whole numbers from 1 to 65535.")
         dns_names = self._list(options, "dns_names", self.DEFAULT_DNS_NAMES)
         extra_targets = self._list(options, "extra_targets", [])
         for value in (*dns_names, *extra_targets):
             if not is_host(value):
-                raise PluginConfigError(f"netshoot: {value!r} is not an IP address or host name")
+                raise PluginConfigError(f"{value!r} is not an IP address or host name. Use something like 192.168.0.3 or lab-pc.local.")
         interval = options.get("check_interval_seconds", self.DEFAULT_CHECK_INTERVAL_SECONDS)
         if not isinstance(interval, int) or isinstance(interval, bool) or not 1 <= interval <= 60:
-            raise PluginConfigError("netshoot check_interval_seconds must be a whole number from 1 to 60")
+            raise PluginConfigError("Network check interval (check_interval_seconds) must be a whole number of seconds from 1 to 60.")
         self.check_interval_seconds = interval
         self.ports, self.dns_names, self.extra_targets = ports, dns_names, extra_targets
         self.options = {"ports": ports, "dns_names": dns_names, "extra_targets": extra_targets, "check_interval_seconds": interval}
@@ -104,7 +104,7 @@ class NetshootCollector(Collector):
         if not isinstance(value, list):
             raise PluginConfigError(f"netshoot {key} must be a list")
         if len(value) > self.MAX_ITEMS:
-            raise PluginConfigError(f"netshoot {key} is limited to {self.MAX_ITEMS} entries")
+            raise PluginConfigError(f"Too many entries in {key}: at most {self.MAX_ITEMS} are allowed.")
         return list(value)
 
     def checks(self, target_ip: str) -> list[Check]:
@@ -126,7 +126,7 @@ class NetshootCollector(Collector):
 
     def run(self, target_ip: str) -> CollectorResult:
         if not is_host(target_ip):
-            raise PluginError(f"netshoot: target {target_ip!r} is not an IP address or host name")
+            raise PluginError(f"The target {target_ip!r} is not an IP address or host name. Use something like 192.168.0.3 or lab-pc.local.")
         out_dir = self.require_output_dir()
         checks = self.checks(target_ip)
         if self._pod:            # run() again after a partial failure: start clean
