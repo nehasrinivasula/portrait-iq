@@ -377,7 +377,7 @@ def start_set(db: Session, run_ids: list[str], *, masked: bool, requested_by: st
     return status
 
 
-def build(db: Session, export_id: str) -> PackageStatus:
+def build(db: Session, export_id: str, session_id: Optional[str] = None) -> PackageStatus:
     """Run every step for an export start() or start_set() recorded. Never raises:
     the outcome, and any error, are in the saved status."""
     status = load_status_unchecked(export_id)
@@ -388,7 +388,7 @@ def build(db: Session, export_id: str) -> PackageStatus:
         if not status.runs:
             for name in SECTIONS:
                 (work / name).mkdir(parents=True, exist_ok=True)
-        ctx = _Ctx(db=db, scope=job_id, job=find_job(db, job_id), work=work, status=status)
+        ctx = _Ctx(db=db, scope=job_id, job=find_job(db, job_id), work=work, status=status, session_id=session_id)
         for step in status.steps:
             if step.id == "zip":
                 continue
@@ -444,6 +444,7 @@ class _Ctx:
     report: dict = field(default_factory=dict)   # privacy/report.json; the tools and system steps add sections
     # Things to do only once the zip is written (e.g. removing a CMS snap from the CMS). Shared with a set's runs.
     after_zip: list = field(default_factory=list)
+    session_id: Optional[str] = None   # the login session that asked for the export, for audit rows
 
 
 def _run_step(ctx: _Ctx, step: Step, func, *, fatal: bool = False) -> None:
@@ -842,7 +843,8 @@ def _delete_built_snap(ctx: _Ctx, client, snap: str) -> None:
     if not settings.cms_generate_enabled or snap not in built_snap_names(ctx.db):
         return
     try:
-        delete_built_snap(ctx.db, client, snap, actor=ctx.status.requested_by, via="export")
+        delete_built_snap(ctx.db, client, snap, actor=ctx.status.requested_by,
+                          session_id=ctx.session_id, via="export")
     except SourceError as e:
         ctx.status.warnings.append(f"The CMS snap is in the export, but it could not be deleted from the CMS: {e}")
 
@@ -1043,7 +1045,8 @@ def _step_run(ctx: _Ctx, step: Step) -> None:
                         requested_by=ctx.status.requested_by, started_at=ctx.status.started_at,
                         run_status=job.status,
                         steps=[Step(i, label) for i, label in STEPS if i != "zip"])
-    sub_ctx = _Ctx(db=ctx.db, scope=job.id, job=job, work=work, status=sub, persist=False, after_zip=ctx.after_zip)
+    sub_ctx = _Ctx(db=ctx.db, scope=job.id, job=job, work=work, status=sub, persist=False, after_zip=ctx.after_zip,
+                   session_id=ctx.session_id)
     for s in sub.steps:
         _run_step(sub_ctx, s, _STEP_FUNCS[s.id])
     step.label = f"Adding run {folder}"

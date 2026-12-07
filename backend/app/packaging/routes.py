@@ -204,7 +204,7 @@ def start_package(job_id: str, background_tasks: BackgroundTasks, req: StartRequ
 def _build_in_background(export_id: str, actor: str, session_id: Optional[str]) -> None:
     db = SessionLocal()
     try:
-        s = service.build(db, export_id)
+        s = service.build(db, export_id, session_id)
         failed = [x.id for x in s.steps if x.status == "failed"]
         log_action(db, actor, "package_ready" if s.state == "ready" else "package_failed",
                    detail=f"job={s.job_id} export={s.id} runs={json.dumps(s.runs)} state={s.state} "

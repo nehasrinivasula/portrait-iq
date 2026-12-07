@@ -236,3 +236,30 @@ def test_cleanup_when_the_cms_cannot_be_listed_is_a_502(client, monkeypatch):
     def boom(self): raise SourceError("The CMS snap list could not be read (ConnectError).")
     monkeypatch.setattr(FakeCms, "list_snaps", boom)
     assert client.post("/api/sources/cms/cleanup").status_code == 502
+
+
+# --- sign-out: the snap record is wiped with the session, so the sign-out dialog must offer the delete first ----
+
+def test_a_built_snap_is_listed_before_sign_out_and_forgotten_after(client, engine):
+    """The sign-out dialog reads built_snaps. Once the session is wiped nothing tracks the snap any more, which is
+    why the dialog has to ask (delete or keep) before the engineer signs out."""
+    from app.cleanup import wipe
+    FakeCms.snaps.append("SerialUnknown_x_x_x_22-37-54.zip")
+    client.post("/api/sources/cms/generate", json=_window())
+    assert client.get("/api/sources/cms/status").json()["built_snaps"] == ["SerialUnknown_x_x_x_22-37-54.zip"]
+    db = sessionmaker(bind=engine)()
+    wipe.wipe(db)                       # what sign-out does once nothing is running
+    db.close()
+    assert FakeCms.snaps == ["old.zip", "SerialUnknown_x_x_x_22-37-54.zip"]     # still on the CMS ...
+    assert client.get("/api/sources/cms/status").json()["built_snaps"] == []    # ... and no longer tracked
+
+
+def test_choosing_delete_at_sign_out_removes_the_snap_before_the_wipe(client, engine):
+    from app.cleanup import wipe
+    FakeCms.snaps.append("SerialUnknown_x_x_x_22-37-54.zip")
+    client.post("/api/sources/cms/generate", json=_window())
+    assert client.post("/api/sources/cms/cleanup").json()["deleted"] == ["SerialUnknown_x_x_x_22-37-54.zip"]
+    db = sessionmaker(bind=engine)()
+    wipe.wipe(db)
+    db.close()
+    assert FakeCms.snaps == ["old.zip"]

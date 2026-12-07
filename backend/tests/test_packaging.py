@@ -977,11 +977,19 @@ def _cms_export(env, tmp_path, monkeypatch, *, built, enabled=True, delete_fails
 
 
 def test_a_snap_the_app_built_is_deleted_from_the_cms_after_export(env, tmp_path, monkeypatch):
+    from app.auth import User, get_current_user
+    from app.main import app
+    app.dependency_overrides[get_current_user] = lambda: User(id="tester", name="Tester", session_id="sess-1")
     names, issues, deleted, seed = _cms_export(env, tmp_path, monkeypatch, built=True)
     assert "system/cms_logs/mine.zip" in names
     assert deleted == ["mine.zip"]
     from app.models import AuditLogEntry
-    assert any(a.action == "cms_snap_deleted" and "mine.zip" in a.detail for a in seed.query(AuditLogEntry).all())
+    rows = seed.query(AuditLogEntry).all()
+    assert any(a.action == "cms_snap_deleted" and "mine.zip" in a.detail for a in rows)
+    # The delete is in the session's timeline: same session as the export request that caused it.
+    asked = next(a for a in rows if a.action == "package_create")
+    gone = next(a for a in rows if a.action == "cms_snap_deleted")
+    assert gone.session_id == asked.session_id == "sess-1"
 
 
 def test_a_snap_somebody_else_made_is_never_deleted(env, tmp_path, monkeypatch):
