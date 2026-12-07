@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
+from app.messages import TASK_GONE
 from app.auth import User, get_unlocked_user
 from app.db import get_db
 from app.models import BackgroundTask
@@ -46,5 +47,5 @@ def get_background_task(task_id: str, db: Session = Depends(get_db), user: User 
     """Progress and outcome of one task. Polling it does not count as activity, like the other status reads."""
     task = service.get_task(db, task_id)
     if task is None:
-        raise HTTPException(404, "task not found")
+        raise HTTPException(404, TASK_GONE)
     return task_out(task)

@@ -26,6 +26,7 @@ from typing import Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from app.messages import LOGS_GONE
 from app.tasks import service as tasks
 from app.audit import log_action
 from app.auth import User, get_active_user
@@ -353,7 +354,7 @@ def list_collections(limit: int = Query(50, ge=1, le=200), db: Session = Depends
 def _summary_or_404(db: Session, job_id: str):
     summary = store.collection_summary(db, job_id)
     if summary is None:
-        raise HTTPException(404, "collection not found")
+        raise HTTPException(404, LOGS_GONE)
     return summary
 
 
@@ -395,7 +396,7 @@ def view_collection(
     is all of them; `total` on the first page is the count to compare with the
     collection's completeness report. Oldest first by default."""
     if job_id != UNASSIGNED and db.get(Job, job_id) is None:   # cheap: not the full summary, once per page
-        raise HTTPException(404, "collection not found")
+        raise HTTPException(404, LOGS_GONE)
     return _page(db, user, replace(f, job_id=job_id), limit=limit, order=order, cursor=cursor,
                  action="logs_view", detail=f"job={job_id}", mask=mask)
 
@@ -466,7 +467,7 @@ def _ingest_complete(db: Session, scope: Optional[str]) -> bool:
 def _report(db: Session, user: User, scope: Optional[str]) -> PrivacyReportOut:
     """scope: a job id, UNASSIGNED, or None for every event."""
     if scope not in (None, UNASSIGNED) and db.get(Job, scope) is None:
-        raise HTTPException(404, "collection not found")
+        raise HTTPException(404, LOGS_GONE)
     complete = _ingest_complete(db, scope)
     r = privacy.privacy_report(db, scope)
     log_action(db, user.id, "logs_privacy_report",
@@ -483,7 +484,7 @@ def _scan(db: Session, user: User, scope: Optional[str]) -> TaskOut:
     task. Asking again while a scan of the same scope is running returns that scan instead of starting a second."""
     label = scope or "all"
     if scope not in (None, UNASSIGNED) and db.get(Job, scope) is None:
-        raise HTTPException(404, "collection not found")
+        raise HTTPException(404, LOGS_GONE)
     task, created = tasks.create_task(
         db, kind="privacy_scan", actor=user.id, session_id=user.session_id, scope=label,
         params={"scope": scope}, reuse_active=True,

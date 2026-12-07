@@ -38,8 +38,8 @@ export default function TsdbViewer({ jobId, autoStart = false }: { jobId: string
     } catch (e) {
       if (live.current) {
         setError(e instanceof ApiError
-          ? (e.status === 409 ? "The TSDB viewer isn't enabled on this deployment." : e.message)
-          : "Couldn't start the viewer.");
+          ? (e.status === 409 ? "The metrics viewer is turned off on this server. Ask whoever looks after Portrait IQ to turn it on; your other tools still work." : e.message)
+          : "Couldn't start the viewer. Try again in a minute; a large metrics export can take a few minutes to open.");
       }
     } finally {
       if (live.current) setBusy(false);
@@ -52,7 +52,7 @@ export default function TsdbViewer({ jobId, autoStart = false }: { jobId: string
       await stopViewer();
       if (live.current) setHandle(null);
     } catch {
-      if (live.current) setError("Couldn't stop the viewer.");
+      if (live.current) setError("Couldn't stop the viewer. Try again; it also stops by itself when its time limit runs out.");
     } finally {
       if (live.current) setBusy(false);
     }

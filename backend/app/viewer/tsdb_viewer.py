@@ -33,6 +33,7 @@ from pathlib import Path
 
 import httpx
 
+from app.messages import ASK_ADMIN
 from app.collectors import k8s
 from app.collectors.base import PluginConfigError, PluginError
 from app.config import settings
@@ -321,7 +322,7 @@ def start(job_id: str) -> ViewerHandle:
     Prometheus are ready."""
     global _active
     if not is_enabled():
-        raise PluginConfigError("The TSDB viewer is not enabled (TSDB_VIEWER_ENABLED).")
+        raise PluginConfigError(f"The metrics viewer is turned off on this server (TSDB_VIEWER_ENABLED). {ASK_ADMIN}")
     archive = _find_archive(job_id)
 
     with _lock:
@@ -350,14 +351,14 @@ def start(job_id: str) -> ViewerHandle:
                 time.sleep(1.0)
             if not pod_ip:
                 raise PluginError(f"viewer pod {pod} never got an IP",
-                                  safe_reason="The viewer pod did not get a network address.")
+                                  safe_reason="The viewer pod did not get a network address. Try Start again in a minute; the system may be busy.")
 
             if not _wait_http_ok(f"http://{pod_ip}:9090/-/ready", 60):
                 raise PluginError("viewer Prometheus did not become ready",
-                                  safe_reason="The viewer's Prometheus did not start.")
+                                  safe_reason="The viewer's Prometheus did not start in time. A large metrics export can take a few minutes and the system may be busy. Try Start again; if it still fails, export a shorter time range.")
             if not _wait_http_ok(f"http://{pod_ip}:3000/api/health", 60):
                 raise PluginError("viewer Grafana did not become ready",
-                                  safe_reason="The viewer's Grafana did not start.")
+                                  safe_reason="The viewer's Grafana did not start in time. The system may be busy. Try Start again in a minute.")
 
             # Combine block window (from the archive) with the live head.
             head_lo, head_hi = _head_window(f"http://{pod_ip}:9090")

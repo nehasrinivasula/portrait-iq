@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "rea
 import * as Checkbox from "@radix-ui/react-checkbox";
 import * as Label from "@radix-ui/react-label";
 import { useSearchParams } from "react-router-dom";
-import { ApiError } from "../../api";
+import { ApiError, UNREACHABLE } from "../../api";
 import type { TaskProgress } from "../tasks/tasksApi";
 import { acquireCmsForJob, acquireForJob, generateCmsSnap, getCmsStatus, listSources, type AcquisitionResult, type CmsSnapResult, type CmsStatus } from "../logs/logsApi";
 import { estimateSnapMb, snapWindow } from "../logs/cmsSnapWindow";
@@ -32,7 +32,7 @@ const Check = () => (
 /** A message the field engineer can act on from a failed request. */
 const messageFor = (err: unknown) =>
   err instanceof ApiError
-    ? err.status === 0 ? "Can't reach the server. Check the connection and try again."
+    ? err.status === 0 ? UNREACHABLE
       : typeof err.message === "string" ? err.message : "The server rejected the request."
     : "Something went wrong. Try again.";
 
@@ -116,7 +116,7 @@ export default function PluginPicker({ onStarted, locked }: {
         const category = src?.options?.cms_event_category?.[0];
         setCmsCategory(category ?? null);
       })
-      .catch(() => { setLogsReason("Couldn't check the log sources."); setLogsOn(false); });
+      .catch(() => { setLogsReason("Couldn't check the log sources, so log collection is unavailable. Reload the page to try again."); setLogsOn(false); });
     getCmsStatus().then(setCmsStatus).catch(() => undefined);   // no CMS info: the snap option just isn't offered
   }, []);
   const refreshCms = () => { getCmsStatus().then(setCmsStatus).catch(() => undefined); };

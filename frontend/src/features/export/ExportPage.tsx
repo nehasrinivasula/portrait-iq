@@ -76,7 +76,7 @@ export default function ExportPage() {
     if (!missing.length) return;
     Promise.all(missing.map((s) => getPreview(s).then((p) => [s, p] as const)))
       .then((got) => { if (live) setPreviews((cur) => ({ ...cur, ...Object.fromEntries(got) })); })
-      .catch(() => { if (live) setPreviewError("Couldn't load what would go in the zip."); });
+      .catch(() => { if (live) setPreviewError("Couldn't load what would go in the zip. Reload the page and try again."); });
     return () => { live = false; };
   }, [scopes]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -106,7 +106,7 @@ export default function ExportPage() {
       setPkg(p);
       setHistoryKey((k) => k + 1);
     } catch (e) {
-      setStartError(e instanceof ApiError ? e.message : "Couldn't start the export.");
+      setStartError(e instanceof ApiError ? e.message : "Couldn't start the export. Try again; if it keeps failing, tell whoever looks after Portrait IQ.");
     } finally {
       setStarting(false);
     }
@@ -129,7 +129,7 @@ export default function ExportPage() {
     try {
       for (const id of ids) await deleteExport(id);
     } catch (e) {
-      setHistoryError(e instanceof ApiError ? e.message : "Couldn't delete the export.");
+      setHistoryError(e instanceof ApiError ? e.message : "Couldn't delete the export. Try again.");
     }
     if (pkg && ids.includes(pkg.export_id)) setPkg(null);
     setHistoryKey((k) => k + 1);

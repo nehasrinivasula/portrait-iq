@@ -74,7 +74,7 @@ class FirewallCollector(Collector):
                     out.write(Path(key).read_bytes())
             except OSError:
                 raise PluginError("Firewall SSH key could not be read.",
-                                  safe_reason="Firewall settings could not be collected over SSH.") from None
+                                  safe_reason="Firewall settings could not be collected over SSH. Check that the node is reachable and the firewall SSH key is set up, then run it again.") from None
             argv += ["-i", str(copy), "-o", "IdentitiesOnly=yes"]
         if settings.firewall_ssh_host_key:
             known = scratch / "known_hosts"
@@ -89,7 +89,7 @@ class FirewallCollector(Collector):
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise PluginError(
                 f"Firewall SSH command failed ({type(exc).__name__}).",
-                safe_reason="Firewall settings could not be collected over SSH.",
+                safe_reason="Firewall settings could not be collected over SSH. Check that the node is reachable and the firewall SSH key is set up, then run it again.",
             ) from None
 
     def cleanup(self) -> None:

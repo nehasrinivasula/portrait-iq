@@ -10,6 +10,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, U
 from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
+from app.messages import DEVICE_GONE, RUN_GONE
 from app import uploads
 from app.analysis.coverage import coverage_report
 from app.analysis.engine import run_analysis
@@ -211,7 +212,7 @@ def update_device(device_id: str, req: DeviceUpdate, db: Session = Depends(get_d
     """Correct a discovered name or role (D-7). Later searches keep it."""
     device = db.query(Device).filter(Device.id == device_id, Device.session_id == user.session_id).first()
     if device is None:   # also another session's device: not found, so its id is not confirmed
-        raise HTTPException(404, "device not found")
+        raise HTTPException(404, DEVICE_GONE)
     changes = req.model_dump(exclude_none=True)
     if not changes:
         raise HTTPException(400, "Give a name or a role to change.")
@@ -362,7 +363,7 @@ def get_job_results(job_id: str, db: Session = Depends(get_db), user: User = Dep
     it, in the order the plugins ran. Partial while the job is running.
     Polled by the page, so it checks the idle lock but is not activity."""
     if db.get(Job, job_id) is None:
-        raise HTTPException(404, "job not found")
+        raise HTTPException(404, RUN_GONE)
     log_action(db, user.id, "job_results_view", detail=f"job={job_id}", session_id=user.session_id)
     return read_results(job_id)
 
@@ -410,7 +411,7 @@ def get_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(get
     """Polled while a job runs: checks the idle lock but is not activity."""
     job = db.get(Job, job_id)
     if job is None:
-        raise HTTPException(404, "job not found")
+        raise HTTPException(404, RUN_GONE)
     log_action(db, user.id, "job_view", detail=f"job={job_id}", session_id=user.session_id)
     return job
 
@@ -421,7 +422,7 @@ def get_findings(job_id: str, db: Session = Depends(get_db), user: User = Depend
     the devices involved, and the earliest and latest matching log lines (PHI/PII masked). Returns log
     lines, so a locked session is refused, as for /api/logs."""
     if db.get(Job, job_id) is None:
-        raise HTTPException(404, "job not found")
+        raise HTTPException(404, RUN_GONE)
     log_action(db, user.id, "findings_view", detail=f"job={job_id}", session_id=user.session_id)
     return findings_for(db, job_id)
 
@@ -430,7 +431,7 @@ def get_findings(job_id: str, db: Session = Depends(get_db), user: User = Depend
 def run_findings(job_id: str, db: Session = Depends(get_db), user: User = Depends(get_active_user)):
     """Run the pattern rules over this collection's stored events now, replacing its earlier findings."""
     if db.get(Job, job_id) is None:
-        raise HTTPException(404, "job not found")
+        raise HTTPException(404, RUN_GONE)
     log_action(db, user.id, "findings_run", detail=f"job={job_id}", session_id=user.session_id)
     run_analysis(db, job_id)
     return findings_for(db, job_id)
@@ -442,7 +443,7 @@ def get_findings_status(job_id: str, db: Session = Depends(get_db), user: User =
     a page polls it while it waits. Refuses a locked session, but does not count as activity, so a page
     left polling does not keep the session from locking."""
     if db.get(Job, job_id) is None:
-        raise HTTPException(404, "job not found")
+        raise HTTPException(404, RUN_GONE)
     return findings_status(db, job_id)
 
 
@@ -451,7 +452,7 @@ def get_findings_coverage(job_id: str, top: int = Query(20, ge=1, le=100), db: S
                           user: User = Depends(get_active_user)):
     """What the rules do not cover: the ERROR and WARN events no rule matches, grouped by message shape."""
     if db.get(Job, job_id) is None:
-        raise HTTPException(404, "job not found")
+        raise HTTPException(404, RUN_GONE)
     log_action(db, user.id, "findings_coverage_view", detail=f"job={job_id}", session_id=user.session_id)
     return coverage_report(db, job_id, top=top)
 
@@ -469,7 +470,7 @@ def get_summary(
     steps. Markdown by default, the same content as JSON with format=json."""
     summary = build_summary(db, job_id, mask=mask)
     if summary is None:
-        raise HTTPException(status_code=404, detail="Job not found")
+        raise HTTPException(status_code=404, detail=RUN_GONE)
     log_action(db, user.id, "summary_view", detail=f"job={job_id} format={format} mask={mask}",
                session_id=user.session_id)
     if format == "json":

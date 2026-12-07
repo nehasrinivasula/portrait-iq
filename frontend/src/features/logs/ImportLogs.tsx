@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { ApiError } from "../../api";
+import { ApiError, errorText } from "../../api";
 import { useNotify } from "../../ui/Notifications";
 import { importLogFiles } from "./logsApi";
 import { progressText } from "../tasks/tasksApi";
@@ -32,7 +32,7 @@ export default function ImportLogs({ onImported }: { onImported: () => void }) {
         notify({ kind: skipped ? "warn" : "ok", title: skipped ? "Logs imported with skipped lines" : "Logs imported", body: `${r.new_files} new file${r.new_files === 1 ? "" : "s"}, ${events} events${r.already_acquired ? `, ${r.already_acquired} already imported` : ""}${skipped ? `, ${skipped} malformed log lines skipped` : ""}.` });
       onImported();
     } catch (e) {
-      notify({ kind: "error", title: "Import failed", body: e instanceof ApiError && e.status !== 0 ? e.message : "Can't reach the server." });
+      notify({ kind: "error", title: "Import failed", body: errorText(e) });
     } finally {
       setBusy(false);
       setProgress(null);

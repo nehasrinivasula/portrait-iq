@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ApiError } from "../../api";
+import { ApiError, errorText } from "../../api";
 import { cleanupCmsSnaps } from "../logs/logsApi";
 
 interface Props {
@@ -26,7 +26,7 @@ export default function CmsSnapCleanup({ built, onDone }: Props) {
         ? { ok: false, text: `Deleted ${r.deleted.length}; ${r.failed.length} could not be deleted. ${r.problem ?? ""}` }
         : { ok: true, text: `Deleted ${r.deleted.length} snap${r.deleted.length === 1 ? "" : "s"} from the CMS.` });
     } catch (e) {
-      setMessage({ ok: false, text: e instanceof ApiError && e.status !== 0 ? e.message : "Can't reach the server." });
+      setMessage({ ok: false, text: errorText(e) });
     } finally {
       setBusy(false);
       setConfirm(false);

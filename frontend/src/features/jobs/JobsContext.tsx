@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { ApiError } from "../../api";
+import { ApiError, errorText } from "../../api";
 import { useAuth } from "../../auth/AuthContext";
 import { useNotify } from "../../ui/Notifications";
 import { getJob, getResults, isFinished, type Job, type ToolResult } from "../plugins/api";
@@ -85,7 +85,7 @@ export function JobsProvider({ children }: { children: ReactNode }) {
           notify({ kind: "ok", title: "CMS snap built", body: "It is on the CMS. An export with masking off includes it." });
         })
         .catch((e) => {
-          const message = e instanceof ApiError && e.status !== 0 ? e.message : "Can't reach the server.";
+          const message = errorText(e);
           setCmsSnap({ state: "error", message });
           notify({ kind: "error", title: "Couldn't build the CMS snap", body: message });
         });
@@ -103,7 +103,7 @@ export function JobsProvider({ children }: { children: ReactNode }) {
         notify({ kind: failed || skipped ? "warn" : "ok", title: failed ? "Some logs couldn't be collected" : skipped ? "Logs collected with skipped lines" : "Logs collected", body: `${events} events from ${newFiles} new file${newFiles === 1 ? "" : "s"}${skipped ? `; ${skipped} malformed log lines skipped` : ""}.` });
       })
       .catch((e) => {
-        const message = e instanceof ApiError && e.status !== 0 ? e.message : "Can't reach the server.";
+        const message = errorText(e);
         setLogPull({ state: "error", message });
         notify({ kind: "error", title: "Couldn't collect the logs", body: message });
       });

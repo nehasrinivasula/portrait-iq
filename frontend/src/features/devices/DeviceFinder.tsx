@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import * as Label from "@radix-ui/react-label";
 import * as RadioGroup from "@radix-ui/react-radio-group";
-import { ApiError } from "../../api";
+import { ApiError, errorText } from "../../api";
 import {
   discover, KIND_LABELS, listDevices, SEARCH_LENGTHS, sortDevices, updateDevice,
   type Device, type DeviceKind,
@@ -33,7 +33,7 @@ export default function DeviceFinder({ selectedIp, onUse }: { selectedIp: string
       setDevices(r.devices);
       setNotes(r.notes);
     } catch (e) {
-      setError(e instanceof ApiError && e.status !== 0 ? e.message : "Can't reach the server.");
+      setError(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -44,7 +44,7 @@ export default function DeviceFinder({ selectedIp, onUse }: { selectedIp: string
       const saved = await updateDevice(d.id, { kind });
       setDevices((list) => list?.map((x) => (x.id === d.id ? { ...saved, evidence: x.evidence } : x)) ?? null);
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Couldn't save the change.");
+      setError(e instanceof ApiError ? e.message : "Couldn't save the change. Try again.");
     }
   }
 

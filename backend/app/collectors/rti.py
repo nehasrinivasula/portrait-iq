@@ -191,7 +191,7 @@ class RtiCollector(Collector):
         if unknown:
             raise PluginConfigError(f"rti run mode does not accept options: {unknown}")
         if not settings.rti_enabled:
-            raise PluginConfigError("UMF RTI can't run: GE's rtitools image is missing.")
+            raise PluginConfigError("UMF RTI can't run: GE's rtitools image is missing from this system. Ask whoever looks after Portrait IQ to load it; your other tools still work.")
         domain = options.get("domain", self.DEFAULT_DOMAIN)
         if domain not in DOMAINS or isinstance(domain, bool):
             raise PluginConfigError(f"rti domain must be one of {list(DOMAINS)}")
@@ -309,7 +309,7 @@ class RtiCollector(Collector):
         if res.exit_code != 0:
             raise PluginError(
                 f"could not write the RTI QoS override into pod {self._pod}",
-                safe_reason="The RTI diagnostic could not be prepared.",
+                safe_reason="The RTI diagnostic could not be prepared. Run it again; if it keeps failing, tell whoever looks after Portrait IQ.",
             )
 
     def run(self, target_ip: str) -> CollectorResult:
@@ -370,7 +370,7 @@ class RtiCollector(Collector):
             reason = lines[-1][:200] if lines else f"exit code {res.exit_code}"
             raise PluginError(
                 f"rtiddsspy failed ({reason})",
-                safe_reason="The RTI diagnostic could not be completed.",
+                safe_reason="The RTI diagnostic could not be completed. Run it again; if it keeps failing, tell whoever looks after Portrait IQ.",
             )
 
         found = summarize(stdout)
@@ -561,14 +561,14 @@ def summarize_admin_console(xml_bytes: bytes) -> dict:
     if _XML_DTD.search(xml_bytes):
         raise PluginError(
             "rti: the uploaded XML declares a DTD or entities, which are not processed",
-            safe_reason="The uploaded Admin Console file could not be read.",
+            safe_reason="The uploaded Admin Console file could not be read. Export it again from Admin Console (File ▸ Export Discovery Data) and upload the new file.",
         )
     try:
         root = ET.fromstring(xml_bytes)
     except ET.ParseError:
         raise PluginError(
             "rti: the uploaded file is not valid XML",
-            safe_reason="The uploaded Admin Console file is not valid XML.",
+            safe_reason="The uploaded Admin Console file is not valid XML. Export it again from Admin Console (File ▸ Export Discovery Data) and upload the new file.",
         ) from None
 
     participants: list[dict] = []
@@ -659,7 +659,7 @@ def summarize_monitor_session(ser_bytes: bytes) -> dict:
     except javaser.JavaSerError as e:
         raise PluginError(
             f"rti: the uploaded Monitor session could not be read: {e}",
-            safe_reason="The uploaded RTI Monitor file could not be read.",
+            safe_reason="The uploaded RTI Monitor file could not be read. Save it again from RTI Monitor (File ▸ Save) and upload the new file.",
         ) from None
 
     version = items[0] if items and isinstance(items[0], str) else None

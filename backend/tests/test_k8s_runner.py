@@ -147,7 +147,7 @@ def test_pod_create_error_carries_a_safe_reason_without_the_api_message(runner, 
                       deadline_s=10, limits=LIMITS)
     e = exc_info.value
     assert MARKER in str(e)                 # raw message kept for logging
-    assert e.safe_reason == "Could not start the diagnostic's pod."
+    assert e.safe_reason.startswith("Could not start the diagnostic's pod.") and "run it again" in e.safe_reason
     assert MARKER not in reason_for(e)      # but never shown to the engineer
 
 
@@ -157,7 +157,7 @@ def test_stuck_pod_reason_does_not_leak_the_pod_status_detail(runner, api):
         runner.wait_running("p", 0)
     e = exc_info.value
     assert MARKER in str(e)
-    assert e.safe_reason == "The diagnostic's pod did not start in time."
+    assert e.safe_reason.startswith("The diagnostic's pod did not start in time.") and "run it again" in e.safe_reason
     assert MARKER not in reason_for(e)
 
 

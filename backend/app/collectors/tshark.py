@@ -303,7 +303,7 @@ class TsharkCollector(Collector):
             last = redact(res.stderr.strip().splitlines()[-1][:200]) if res.stderr.strip() else ""
             raise PluginError(
                 f"tshark capture failed ({why}) {last}".strip(),
-                safe_reason="The network capture could not be completed.",
+                safe_reason="The network capture could not be completed. Check the interface and filter, then run it again.",
             )
         self._runner.read_file(self._pod, "/tmp/capture.pcapng", dest, max_bytes=(max_mb + 1) * 1024 * 1024)
 
