@@ -34,3 +34,10 @@ export function snapWindow(
 
 /** Rough size of a snap, from the one measurement we have: 5 minutes was about 63 MB (2026-12-06). */
 export const estimateSnapMb = (minutes: number) => Math.max(1, Math.round((minutes / 5) * 63));
+
+/** What happens to a snap this app built. The same words are on the Run page and in the cleanup box; the decision
+ *  (PR 94): delete it after ANY export that holds it, masked or not, so the CMS is not left holding customer logs. */
+export const SNAP_FATE =
+  "It is deleted from the CMS after an export that includes it, masked or not. A masked export holds a masked copy: "
+  + "personal data is replaced, and any file inside the snap that is not text is left out of that copy (and warned about) "
+  + "so it is not in the export at all.";

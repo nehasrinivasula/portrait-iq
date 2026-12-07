@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { estimateSnapMb, snapWindow } from "./cmsSnapWindow";
+import { SNAP_FATE, estimateSnapMb, snapWindow } from "./cmsSnapWindow";
 
 const now = new Date("2026-12-06T22:00:00Z");
 const at = (hhmm: string) => new Date(`2026-12-06T${hhmm}:00Z`);
@@ -48,5 +48,12 @@ describe("estimateSnapMb", () => {
   it("scales from 63 MB per 5 minutes", () => {
     expect(estimateSnapMb(5)).toBe(63);
     expect(estimateSnapMb(30)).toBe(378);
+  });
+});
+
+describe("SNAP_FATE", () => {
+  it("says a snap is deleted after any export, and what a masked copy leaves out", () => {
+    expect(SNAP_FATE).toMatch(/deleted from the CMS after an export that includes it, masked or not/);
+    expect(SNAP_FATE).toMatch(/not text is left out/);
   });
 });
