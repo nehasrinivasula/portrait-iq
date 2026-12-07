@@ -68,6 +68,9 @@ class Settings(BaseSettings):
     cms_generate_enabled: bool = False
     cms_generate_max_window_minutes: int = 30
     cms_generate_wait_seconds: int = 300      # how long to wait for the new snap to show up in the list
+    # An end time this far ahead of the server's clock is treated as "now" (laptop and node clocks differ);
+    # further ahead is refused as the future.
+    cms_generate_clock_skew_seconds: int = 300
     # Pause between calls so a long pull doesn't load the live system.
     axone_request_delay_seconds: float = 0.5
     # Timezone the API's start/end timestamps are in.
