@@ -5,7 +5,7 @@ import { useSearchParams } from "react-router-dom";
 import { ApiError } from "../../api";
 import type { TaskProgress } from "../tasks/tasksApi";
 import { acquireCmsForJob, acquireForJob, generateCmsSnap, getCmsStatus, listSources, type AcquisitionResult, type CmsSnapResult, type CmsStatus } from "../logs/logsApi";
-import { estimateSnapMb, snapWindow } from "../logs/cmsSnapWindow";
+import { SETTLE_MINUTES, estimateSnapMb, snapWindow } from "../logs/cmsSnapWindow";
 import CmsSnapCleanup from "./CmsSnapCleanup";
 import TimeFramePicker from "../logs/TimeFramePicker";
 import { defaultTimeFrame, resolveTimeFrame, toApi } from "../logs/timeframe";
@@ -366,7 +366,8 @@ export default function PluginPicker({ onStarted, locked }: {
               <span className="muted">{snapPlan === null ? "Choose a valid time range first."
                 : !snapPlan.ok ? snapPlan.reason
                 : <>Asks the CMS to build a zip of its logs for {Math.round((snapPlan.window.until.getTime() - snapPlan.window.since.getTime()) / 60000)} minutes
-                  {snapPlan.window.clamped ? ` (the end of your range; the CMS allows at most ${cmsStatus?.max_window_minutes} minutes)` : ""}, about {estimateSnapMb(Math.round((snapPlan.window.until.getTime() - snapPlan.window.since.getTime()) / 60000))} MB.
+                  {snapPlan.window.capped ? ` (the end of your range; the CMS allows at most ${cmsStatus?.max_window_minutes} minutes)` : ""}, about {estimateSnapMb(Math.round((snapPlan.window.until.getTime() - snapPlan.window.since.getTime()) / 60000))} MB.
+                  {snapPlan.window.endMoved ? <>{" "}It ends {SETTLE_MINUTES} minutes before now because the CMS has no logs for the last {SETTLE_MINUTES} minutes.</> : null}
                   {" "}It is saved on the CMS until an export includes it (then it is deleted there), and can't be masked, so only an export with masking off includes it.</>}</span>
             </Label.Root>
           </div>}

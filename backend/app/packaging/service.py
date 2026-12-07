@@ -783,7 +783,7 @@ SYSTEM_ITEMS: list[tuple[str, str, str]] = [
     ("cms_logs", "CMS logs via API",
      "CMS_BASE_URL set and the server reachable (and its auth, if any, which is not known yet). "
      "Downloads the newest existing snap (a zip); it cannot be masked, so export with masking off. "
-     "A snap can be built on the CMS from the Export page when that is turned on."),
+     "A snap can be built on the CMS from the Run page (the 'Also build a CMS log snap' option) when that is turned on."),
     ("prometheus", "Prometheus databases",
      "Run the Prometheus TSDB export tool. The archive cannot be masked, so only an unmasked export includes it."),
     ("core_dumps", "Core Dump folder files",
