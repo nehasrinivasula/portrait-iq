@@ -22,10 +22,13 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 from fastapi import APIRouter, Depends, Header, Response, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.auth import (User, _b64decode, _b64encode, _configured_demo_credentials,
                       _sign, get_active_user, is_locked)
+from app import rti_image
+from app.config import settings
 from app.db import get_db
 
 router = APIRouter()
@@ -71,6 +74,11 @@ def issue_ticket(file_id: str, user: User = Depends(get_active_user)):
     path = FILES.get(file_id)
     if path is None:
         return Response(status_code=status.HTTP_404_NOT_FOUND)
+    if file_id == "rti-tools" and settings.rti_export_enabled:
+        # The image only exists while a prepared copy does (app/rti_image.py): no ticket for nothing.
+        current = rti_image.status_dict()
+        if current["state"] != "ready":
+            return JSONResponse(status_code=status.HTTP_409_CONFLICT, content={"detail": current["message"], "state": current["state"]})
     return {"url": f"{path}?t={make_ticket(file_id, user)}", "expires_in": TICKET_TTL_SECONDS}
 
 

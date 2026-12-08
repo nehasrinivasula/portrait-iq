@@ -27,6 +27,7 @@ from app.tasks.routes import router as tasks_router
 from app.timeline.routes import router as timeline_router
 from app.tasks.service import recover_interrupted_tasks
 from app.downloads import router as downloads_router
+from app.rti_image import router as rti_image_router
 from app.viewer.routes import control_router as tsdb_viewer_router, proxy_router as tsdb_view_proxy_router, clear_cookie as clear_viewer_cookie
 
 # Before anything logs, so every record (including startup) is masked. SCRUM-72.
@@ -44,6 +45,7 @@ app.include_router(timeline_router, prefix="/api", tags=["timeline"])
 # TSDB viewer (SCRUM-131): control API, and the reverse-proxy to the viewer pod's
 # Grafana. Kept on distinct paths (tsdb-viewer vs tsdb-view) so they don't collide.
 app.include_router(downloads_router, prefix="/api/downloads", tags=["downloads"])
+app.include_router(rti_image_router, prefix="/api/downloads", tags=["downloads"])
 app.include_router(tsdb_viewer_router, prefix="/api/tsdb-viewer", tags=["tsdb-viewer"])
 app.include_router(tsdb_view_proxy_router, prefix="/api/tsdb-view", tags=["tsdb-viewer"])
 

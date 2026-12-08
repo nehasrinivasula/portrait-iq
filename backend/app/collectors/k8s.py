@@ -35,6 +35,11 @@ log = logging.getLogger(__name__)
 
 TOOL_LABELS = {"app.kubernetes.io/part-of": "portrait-iq", "portrait-iq/role": "tool"}
 TOOL_SELECTOR = ",".join(f"{k}={v}" for k, v in TOOL_LABELS.items())
+# Pods whose process removes a file on the node when it is told to stop (a trap on SIGTERM). A force delete
+# (grace 0) would skip that, so these are always given time, whoever deletes them (the sign-out wipe, the
+# startup sweep, a Remove button).
+GRACEFUL_POD_PREFIXES = ("piq-rti-image-export-",)
+GRACEFUL_DELETE_SECONDS = 20
 MAX_EXEC_OUTPUT = 256 * 1024    # per stream: a check's output, not a capture
 API_TIMEOUT_S = 15              # one Kubernetes API call; exec streams have their own
 
@@ -45,6 +50,14 @@ class PodInfo:
     tool: str
     job_id: str          # "adhoc" when the pod was not started by a job
     phase: str
+    created_at: str | None
+
+
+@dataclass
+class PodState:
+    phase: str
+    ready: bool
+    exit_code: int | None    # of the container, once it has ended
     created_at: str | None
 
 
@@ -292,6 +305,28 @@ class PodRunner:
                 )
             self._sleep(2)
 
+    def read_state(self, name: str) -> "PodState | None":
+        """The pod's phase, whether its container is ready, and how it ended; None when it is gone."""
+        try:
+            pod = self.api.read_namespaced_pod(name, self.namespace, _request_timeout=API_TIMEOUT_S)
+        except ApiException as e:
+            if e.status == 404:
+                return None
+            raise PluginError(
+                f"could not read pod {name}: {_api_message(e)}",
+                safe_reason="Could not check on the pod. Try again in a minute.",
+            ) from None
+        statuses = getattr(pod.status, "container_statuses", None) or []
+        cs = statuses[0] if statuses else None
+        term = getattr(getattr(cs, "state", None), "terminated", None) if cs else None
+        return PodState(
+            phase=getattr(pod.status, "phase", None) or "Unknown",
+            ready=bool(cs and cs.ready),
+            exit_code=getattr(term, "exit_code", None),
+            created_at=(pod.metadata.creation_timestamp.isoformat()
+                        if getattr(pod.metadata, "creation_timestamp", None) else None),
+        )
+
     def exists(self, name: str) -> bool:
         """True if the pod is still present. A 404 means it is gone; any other
         API error is reported as present -- we must not assume a pod we could
@@ -310,6 +345,8 @@ class PodRunner:
         can tell when a host resource the pod held (e.g. a fixed host port) is
         actually free again. A force delete gives no such guarantee: the object
         can disappear while the process is still shutting down."""
+        if grace_period_seconds == 0 and name.startswith(GRACEFUL_POD_PREFIXES):
+            grace_period_seconds = GRACEFUL_DELETE_SECONDS
         try:
             self.api.delete_namespaced_pod(
                 name, self.namespace, grace_period_seconds=grace_period_seconds,

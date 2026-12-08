@@ -275,6 +275,25 @@ class Settings(BaseSettings):
     # Sub-path the backend serves the proxied Grafana under; the FE iframes this.
     tsdb_viewer_route_prefix: str = "/api/tsdb-view"
 
+    # -- RTI tools image download (SCRUM-123) ------------------------------
+    # The ~10 GB tools image is NOT kept on the node. When this is on, the Run page's download
+    # button asks the app to prepare it: a short-lived pod writes the image from the node's
+    # container runtime to rti_export_path, nginx serves it behind a login ticket, and the pod
+    # deletes the file when the keep time runs out, on Remove, on sign-out, or on any failure.
+    # Off unless enabled: the pod reads the node's own `k3s` through a read-only mount of the
+    # node's filesystem, and the copy is ~10 GB on the node's disk while it exists.
+    rti_export_enabled: bool = False
+    # Node folder the web pod serves at /downloads (the same RTI_TOOLS_PATH the web pod mounts).
+    rti_export_path: str = "/opt/portrait-iq-tools"
+    # How long the prepared copy stays after it is ready, so a field engineer can download it.
+    rti_export_keep_minutes: int = 120
+    # The export itself (read the image out of the runtime, then check the tar reads end to end).
+    rti_export_timeout_seconds: int = 3600
+    # Refuse to start with less free space than this on the node (the image is ~10 GB).
+    rti_export_min_free_gb: int = 14
+    # The command the node uses to talk to its container runtime, and the runtime's namespace.
+    rti_export_ctr: str = "k3s ctr -n k8s.io"
+
     # --- Core dump files (collectors/core_dumps.py) ---
     # A process memory dump can contain anything, patient data included, so the
     # collector is off unless this is set, and each run needs a reason (audited).

@@ -76,6 +76,12 @@ NODE_PORT            = 30080
 # rtitools image imported on the node (k3s ctr images import --local <tar>);
 # RTI_IMAGE is the name it was saved under. Default: false.
 # RTI                  = true
+# Let the app prepare the RTI tools image for field engineers to download, on demand, and
+# remove it again (after 2 hours, on Remove, on sign-out, or on failure), so the ~10 GB
+# copy is not kept on the node. The image must be in the node's runtime under RTI_IMAGE.
+# Mounts the node's filesystem read-only into one short-lived pod: get the mentors'
+# approval first. Default: false.
+# RTI_EXPORT           = true
 # RTI_IMAGE            = axone-umf-rtitools:temp
 # The QoS file in that image. The collector reaches each UMF domain over RTI
 # Real-Time WAN through the router's WAN NodePort (proven on the bench

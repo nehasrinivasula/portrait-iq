@@ -12,7 +12,7 @@
  * engineer does not hand-write it. Menu names checked against Admin Console and
  * Monitor 6.1.2 on the lab bench, 2026-11-24.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ApiError, apiFetch } from "../../api";
 
 export interface GuideStep {
@@ -200,9 +200,38 @@ export async function resolveImageUrl(): Promise<string | null> {
   return served ? url : null;
 }
 
+/** What the server says about the prepared image (backend/app/rti_image.py). "off": the server keeps the
+ *  image on disk itself, so the download works as it always did. */
+export interface ImageStatus {
+  enabled: boolean;
+  state: "off" | "none" | "preparing" | "ready" | "expired" | "failed" | "unknown";
+  message: string;
+  keep_minutes: number;
+}
+
+const IMAGE_API = "/api/downloads/rti-tools";
+export const IMAGE_POLL_MS = 5000;
+
+export const getImageStatus = () => apiFetch<ImageStatus>(`${IMAGE_API}/status`);
+export const prepareImage = () => apiFetch<ImageStatus>(`${IMAGE_API}/prepare`, { method: "POST" });
+export const removeImage = () => apiFetch<ImageStatus>(IMAGE_API, { method: "DELETE" });
+
+/** Whether the server is preparing the image (or has just been asked to), so the page keeps checking. */
+export const isPreparing = (s: ImageStatus | null) => s?.state === "preparing";
+
 function ImageDownload() {
   const [state, setState] = useState<"idle" | "checking" | "missing" | "error">("idle");
-  const start = async () => {
+  const [image, setImage] = useState<ImageStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // While the server prepares the image, check on it. Stops when it is ready, failed, or this page closes.
+  useEffect(() => {
+    if (!isPreparing(image)) return;
+    const t = setInterval(() => { getImageStatus().then(setImage).catch(() => {}); }, IMAGE_POLL_MS);
+    return () => clearInterval(t);
+  }, [image]);
+
+  const download = async () => {
     setState("checking");
     try {
       const url = await resolveImageUrl();
@@ -218,11 +247,45 @@ function ImageDownload() {
       setState("error");
     }
   };
+
+  const start = async () => {
+    setState("checking");
+    try {
+      const st = await getImageStatus().catch((e) => { if (e instanceof ApiError && e.status === 404) return null; throw e; });
+      if (st === null || st.state === "off") { await download(); return; }   // the image is kept on the server
+      if (st.state === "ready") { setImage(st); await download(); return; }
+      if (st.state === "preparing") { setImage(st); setState("idle"); return; }
+      setImage(await prepareImage());
+      setState("idle");
+    } catch {
+      setState("error");
+    }
+  };
+
+  const remove = async () => {
+    setBusy(true);
+    try { setImage(await removeImage()); } catch { setState("error"); } finally { setBusy(false); }
+  };
+
+  const ready = image?.state === "ready";
   return (
     <div className="guide-config">
-      <button type="button" className="btn" onClick={start} disabled={state === "checking"}>
-        {state === "checking" ? "Checking…" : "Download RTI tools image (~10 GB)"}
-      </button>
+      {ready ? (
+        <>
+          <button type="button" className="btn" onClick={download} disabled={state === "checking"}>
+            {state === "checking" ? "Checking…" : "Download RTI tools image (~10 GB)"}
+          </button>{" "}
+          <button type="button" className="btn ghost" onClick={remove} disabled={busy}>Remove it from the system</button>
+          <p className="muted" role="status">{image.message}</p>
+        </>
+      ) : (
+        <button type="button" className="btn" onClick={start} disabled={state === "checking" || isPreparing(image)}>
+          {isPreparing(image) ? "Preparing the image…" : state === "checking" ? "Checking…" : "Download RTI tools image (~10 GB)"}
+        </button>
+      )}
+      {image && !ready && image.state !== "none" && (
+        <p className={image.state === "failed" || image.state === "unknown" ? "error-text" : "muted"} role="status">{image.message}</p>
+      )}
       {state === "missing" && (
         <p className="muted" role="status">
           The RTI tools image is not available from this system yet. Ask your GE contact for the{" "}
