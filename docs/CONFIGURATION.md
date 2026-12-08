@@ -21,7 +21,7 @@ it in `deploy/lab.mk` and runs `make deploy`. Ask the mentors before turning one
 | UMF RTI | `RTI = true` (+ `RTI_IMAGE`, `RTI_PEER`, ...) | `RTI_ENABLED`, `RTI_*` | A host-network pod from GE's rtitools image that listens (never publishes) on a DDS domain | The image and its security files come from GE |
 | CMS snap building | `CMS_GENERATE = true` | `CMS_GENERATE_ENABLED` | Lets the app ask the CMS to build a log snap, and delete the snaps it built after an export | Writes a file on a live GE service (about 63 MB per 5 minutes) |
 | Prometheus TSDB export | `PROMETHEUS_TSDB_HOSTPATH`, `PROMETHEUS_TSDB_URL` set | `PROMETHEUS_TSDB_*` | Asks Prometheus for a snapshot (needs its admin API), then a short-lived non-root pod archives it onto our volume | Adds heavy disk I/O on the node, near etcd, and a multi-GB archive |
-| RTI tools image download | `RTI_EXPORT = true` | `RTI_EXPORT_*` | A short-lived root pod reads GE's RTI image out of the node's container runtime (read-only mount of the node's filesystem, writable only at the tools folder) and the app serves it behind a login ticket; the pod deletes it after the keep time, on Remove, on sign-out or on failure | ~10 GB of node disk and a read of the node's filesystem while it exists |
+| RTI tools image download | `RTI_EXPORT = true` | `RTI_EXPORT_*` | A short-lived root pod reads GE's RTI image out of the node's container runtime (read-only mount of the node's filesystem, writable only at the tools folder) and the app serves it behind a login ticket; the pod deletes it after a complete download, the keep time, Remove, sign-out or a failure (see [When the image is removed](#when-the-rti-tools-image-is-removed)) | ~10 GB of node disk and a read of the node's filesystem while it exists |
 | TSDB viewer | `TSDB_VIEWER = true` | `TSDB_VIEWER_*` | A short-lived pod with a throwaway Prometheus and Grafana to look at an exported archive | Memory on a small node; needs the viewer images imported first |
 | Grafana health | `GRAFANA_BASE_URL` set (+ a `GRAFANA_API_TOKEN` secret) | `GRAFANA_*` | A read-only snapshot over Grafana's HTTP API | Needs a read-only Grafana token |
 | Firewall settings | `FIREWALL_SSH_HOST_KEY` set (+ a `FIREWALL_SSH_KEY` secret) | `FIREWALL_SSH_*` | One SSH command on the node that prints the external firewall zone | Needs a dedicated, command-restricted key on the node ([deploy/README.md](../deploy/README.md#firewall-settings-scrum-126)) |
@@ -93,3 +93,30 @@ everything that imports files an engineer hands in.
 `make deploy` fills the `__NAME__` placeholders in `deploy/k8s/deployment.yaml` from the Makefile
 variables. If a feature seems off after you set its switch, run `make status` and check the pod's
 environment, then see [deploy/README.md](../deploy/README.md#troubleshooting).
+
+## When the RTI tools image is removed
+
+With `RTI_EXPORT = true` the app prepares the ~10 GB image when someone presses the download button
+(`backend/app/rti_image.py`) and takes it away again. The prepared copy is deleted:
+
+| What happens | Removed? |
+|---|---|
+| A download finishes: a complete `200`, or a resumed download whose last range reaches the final byte | Yes, at once. The audit log records `rti_image_remove` with `reason=downloaded` |
+| Someone presses **Remove it from the system** | Yes |
+| The keep time runs out (`RTI_EXPORT_KEEP_MINUTES`, 120 by default, counted from when it is ready) | Yes |
+| The sign-out wipe or the backend's startup sweep deletes the pod | Yes (these deletes always give the pod 20 s to remove the file) |
+| Preparing fails (image not on the node, no free space, export or check failed, timeout) | Yes, nothing is left behind |
+| A new prepare starts | Any file left by a crashed earlier one is cleared first |
+
+It is **not** removed, and stays until the keep time runs out or someone presses Remove, when:
+
+- the connection drops or the browser is closed part way through: only a finished delivery of the end of
+  the file counts, so the download can be retried;
+- a resumed download stops before the last byte;
+- the call that reports a finished download has no valid ticket (an expired ticket, or none): the
+  request is ignored;
+- the node or the backend's host loses power or the pod is killed without the 20 s grace (a node crash
+  skips the cleanup); the next prepare, or `rm /opt/portrait-iq-tools/rti-tools.tar` on the node, clears it.
+
+The download works once per prepare: after it finishes, the next engineer prepares the image again.
+`make rti-tools-image` is a manual fallback that leaves the image on the node for good.
