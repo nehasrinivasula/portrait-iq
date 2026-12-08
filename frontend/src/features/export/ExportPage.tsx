@@ -5,7 +5,7 @@ import {
   deleteExport, downloadPackage, getExport, getPreview, listExports, selectionScope, startExport,
   type Package, type Preview, type Selection,
 } from "./exportApi";
-import { formatBytes, headline, isPreparing, logsLink, returnTarget } from "./exportView";
+import { formatBytes, headline, isPreparing, logsLink, rawFilesNote, returnTarget } from "./exportView";
 import { formatElapsed, parseServerTime } from "../plugins/progress";
 import { listPlugins } from "../plugins/api";
 import { IMPORTED, listLogSets, type LogSet } from "../logs/logsApi";
@@ -180,8 +180,8 @@ export default function ExportPage() {
               <h2 id="exp-check">What goes in the zip</h2>
               {previewError && <div className="alert error" role="alert"><strong>{previewError}</strong></div>}
               {!ready && !previewError && <p className="muted" role="status">Checking…</p>}
-              {ready && (picked.length === 1 ? <Contents p={picked[0]} toolName={toolName} />
-                : <SetContents previews={picked} runs={runs} toolName={toolName} />)}
+              {ready && (picked.length === 1 ? <Contents p={picked[0]} toolName={toolName} mask={mask} />
+                : <SetContents previews={picked} runs={runs} toolName={toolName} mask={mask} />)}
 
               {ready && <Privacy previews={picked} />}
               <div className="privacy-switches">
@@ -230,12 +230,14 @@ export default function ExportPage() {
 }
 
 /** One run, the imported files or all logs: each part of the zip and what's in it. */
-function Contents({ p, toolName }: { p: Preview; toolName: (t: string) => string }) {
+function Contents({ p, toolName, mask }: { p: Preview; toolName: (t: string) => string; mask: boolean }) {
   const isRun = p.scope === "run";
   const system = p.system ?? [];
   return (
     <ul className="export-list">
-      <li><strong>Logs</strong> {p.events ? `${p.events.toLocaleString()} log entries, in the standard format` : "No logs"}</li>
+      <li><strong>Logs</strong> {p.events
+        ? `${p.events.toLocaleString()} log entries in the standard format. This is every log in this selection, not the filtered view on the Logs page. ${rawFilesNote([p], mask)}`
+        : "No logs"}</li>
       {isRun && <li>
         <strong>Diagnostic results</strong>{" "}
         {p.tools.length === 0 ? "This run used no diagnostics" : `${p.tools.length} diagnostic${p.tools.length === 1 ? "" : "s"}`}
@@ -269,10 +271,10 @@ function Contents({ p, toolName }: { p: Preview; toolName: (t: string) => string
 }
 
 /** Several runs in one zip: a row per run; each goes in its own folder, in the standard layout. */
-function SetContents({ previews, runs, toolName }: { previews: Preview[]; runs: LogSet[]; toolName: (t: string) => string }) {
+function SetContents({ previews, runs, toolName, mask }: { previews: Preview[]; runs: LogSet[]; toolName: (t: string) => string; mask: boolean }) {
   return (
     <>
-      <p className="muted export-set-note">Each run gets its own folder in the standard layout, with a list of the runs at the top of the zip.</p>
+      <p className="muted export-set-note">Each run gets its own folder in the standard layout, with a list of the runs at the top of the zip. {rawFilesNote(previews, mask)}</p>
       <div className="table-wrap export-table">
         <table className="log-table">
           <caption className="visually-hidden">Runs in this zip</caption>

@@ -57,6 +57,10 @@ export interface Preview {
   job_status: string | null;   // null unless a run
   finished: boolean;
   events: number;
+  raw_files: number;           // original log files an export would hold
+  raw_bytes: number;
+  raw_masked_out: number;      // of those, how many a masked export leaves out (compressed or archive files)
+  raw_scan_seconds: number;    // rough time to scan them
   tools: { tool: string; ok: boolean; files: number; error: string | null }[];
   system: { key: string; label: string; available: boolean; needed: string | null }[];
   findings: number;

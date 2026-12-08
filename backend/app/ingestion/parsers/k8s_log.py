@@ -12,7 +12,7 @@ the event store.
 STATUS: written against the documented kubectl format and covered by
 synthetic tests. NOT yet validated against a real log from the lab's
 MiniEdge. The team can produce one in minutes (see
-docs/common_log_format.md, "Getting real samples") and should run it through
+backend/docs/common_log_format.md, "Getting real samples") and should run it through
 `python -m app.ingestion.validate_samples` before trusting this parser.
 
 Conventions this parser depends on (collectors must follow them):

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ExportStep, Package } from "./exportApi";
-import { formatBytes, headline, issueCount, returnTarget, scopeText, shortHash } from "./exportView";
+import { formatBytes, headline, issueCount, rawFilesNote, returnTarget, scopeText, shortHash } from "./exportView";
 
 const step = (id: string, status: ExportStep["status"], issues = 0): ExportStep => ({
   id, label: `Step ${id}`, status, detail: null,
@@ -77,5 +77,29 @@ describe("formatting", () => {
   it("shortens hashes and counts issues", () => {
     expect(shortHash("abcdef0123456789")).toBe("abcdef012345…");
     expect(issueCount([step("a", "warn", 2), step("b", "failed", 1)])).toBe(3);
+  });
+});
+
+describe("rawFilesNote", () => {
+  const raw = (files: number, bytes = 1_000_000, out = 0, secs = 1) => ({ raw_files: files, raw_bytes: bytes, raw_masked_out: out, raw_scan_seconds: secs });
+  it("does not promise original files when there are none", () => {
+    expect(rawFilesNote([raw(0, 0)], true)).toContain("No original log files are on the server");
+  });
+  it("counts the files and says how big they are", () => {
+    expect(rawFilesNote([raw(2), raw(1)], false)).toMatch(/^3 original log files included/);
+  });
+  it("says 'up to' when masking is on, since a file that is not text is also left out", () => {
+    expect(rawFilesNote([raw(3)], true)).toMatch(/^Up to 3 original log files included/);
+  });
+  it("says a masked export leaves compressed files out, and an unmasked one does not", () => {
+    expect(rawFilesNote([raw(3, 5_000_000, 2)], true)).toContain("at least 2 compressed or archive files (.gz, .zip) are left out");
+    expect(rawFilesNote([raw(3, 5_000_000, 2)], false)).not.toContain("left out");
+  });
+  it("says none can be included when a masked export would leave them all out", () => {
+    expect(rawFilesNote([raw(1, 1000, 1)], true)).toMatch(/^None of the original log files can be included/);
+  });
+  it("warns when scanning will take minutes", () => {
+    expect(rawFilesNote([raw(1, 900_000_000, 0, 196)], true)).toContain("takes about 3 minutes");
+    expect(rawFilesNote([raw(1, 1000, 0, 30)], true)).not.toContain("takes about");
   });
 });

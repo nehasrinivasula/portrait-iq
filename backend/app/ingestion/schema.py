@@ -26,7 +26,7 @@ Guarantees every NormalizedEvent produced by make_event() carries:
   source_file / source_line   provenance back to the raw file, so any
               event can be traced to the line it came from.
 
-See docs/common_log_format.md for how to add a new source.
+See backend/docs/common_log_format.md for how to add a new source.
 """
 from __future__ import annotations
 

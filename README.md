@@ -110,6 +110,12 @@ sensitive.
   most 1 MB, so a line over 1 MB is cut there, and a value that straddles the
   cut can be missed. Details are in
   [docs/PHI-PII-COLLECTION-POINTS.md](docs/PHI-PII-COLLECTION-POINTS.md) (row 12).
+- An export also keeps the original log files (`logs/raw/`), because standardizing
+  drops some columns and original values. They are scanned and, in a masked
+  export, masked the same way, with the same 1 MB limit per piece of a line, so a
+  masked export is not a guarantee for a line over 1 MB. Compressed or archive
+  files (`.gz`, `.zip`) and files that are not text are left out of a masked export
+  (row 19 of the same document).
 
 ## Contributing
 

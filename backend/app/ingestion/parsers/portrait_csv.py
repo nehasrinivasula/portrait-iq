@@ -30,7 +30,7 @@ Uses the stdlib csv module rather than pandas so every row can be accounted
 for exactly (pandas' on_bad_lines="skip" drops malformed rows with no
 count) and so line numbers are available for provenance.
 
-Validated against the real sample set — see docs/common_log_format.md.
+Validated against the real sample set — see backend/docs/common_log_format.md.
 """
 from __future__ import annotations
 
