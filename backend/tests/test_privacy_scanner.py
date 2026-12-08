@@ -419,3 +419,25 @@ def test_a_loose_phone_never_ends_before_its_first_run_of_digits():
                         ("tel: 555 1234 10:30", "555"), ("phone=+1 555 123 4567", "+1")]:
         f = scan_text(line)[0]
         assert line[f.start:f.end].startswith(first), line
+
+
+def test_systemd_unit_names_are_not_emails():
+    for unit in ("getty@tty1.service", "user@0.service", "systemd-fsck@boot.socket", "foo@bar.timer"):
+        assert found(f"Started {unit} for the node") == [], unit
+    # a real address is still found, even next to a unit name
+    assert found("Started user@0.service; mail jane.doe@hospital.org") == [("email", "jane.doe@hospital.org")]
+
+
+def test_etcd_local_member_id_is_not_a_record_identifier():
+    line = '{"msg":"started","local-member-id":"8e9e05c52164694d","cluster-id":"cdf818194e3a8c32"}'
+    assert [c for c, _ in found(line)] == []
+    # a labelled member id (insurance) is still found, with or without a prefix word
+    assert found("member_id: A1234567") == [("record_identifier", "A1234567")]
+    assert found("remote-member-id=A1234567") == [("record_identifier", "A1234567")]
+
+
+def test_a_local_member_id_that_is_not_etcd_shaped_is_still_flagged():
+    assert found("local_member_id=A1234567") == [("record_identifier", "A1234567")]
+    assert found("Local Member ID: A1234567") == [("record_identifier", "A1234567")]
+    assert found('local member id: "8E9E05C52164694D"') != []      # etcd prints lower-case hex only
+    assert found("local-member-id=8e9e05c52164694d") == []         # etcd's own shape is skipped

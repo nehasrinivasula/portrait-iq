@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Callable, Optional
 
-SCANNER_VERSION = 4
+SCANNER_VERSION = 5
 
 # Fields of a log event that are scanned. `message` is where nearly all of it is.
 FIELDS = ("message", "device_id", "process", "category")
@@ -183,8 +183,14 @@ def _hits_ssn(text: str) -> list[_Hit]:
     return out
 
 
+# systemd unit names look like an email ("getty@tty1.service", "user@0.service") but end in a unit type, which
+# is not a mail domain. Kubernetes node logs are full of them.
+_UNIT_TYPES = {"service", "socket", "timer", "mount", "automount", "target", "path", "scope", "slice", "swap", "device"}
+
+
 def _hits_email(text: str) -> list[_Hit]:
-    return [_Hit("email", HIGH, m.start(), m.end()) for m in _EMAIL.finditer(text)]
+    return [_Hit("email", HIGH, m.start(), m.end()) for m in _EMAIL.finditer(text)
+            if m.group().rsplit(".", 1)[-1].lower() not in _UNIT_TYPES]
 
 
 def _hits_phone(text: str) -> list[_Hit]:
@@ -321,6 +327,10 @@ def _extend(category: str, text: str, start: int, end: int) -> int:
     return max(end, m.end()) if m is not None else end
 
 
+_LOCAL_MEMBER = re.compile(r"local[_ .-]?$", re.IGNORECASE).search
+_ETCD_MEMBER_ID = re.compile(r"[0-9a-f]{16}").fullmatch
+
+
 def _hits_labeled(text: str) -> list[_Hit]:
     out = []
     for m in _LABELED.finditer(text):
@@ -337,6 +347,11 @@ def _hits_labeled(text: str) -> list[_Hit]:
         while end > start and text[end - 1].isspace():
             end -= 1
         if end <= start or text[start:end].lower() in _PLACEHOLDERS:
+            continue
+        # etcd logs "local-member-id":"8e9e05c52164694d": a cluster member, not an insurance member. Only a value
+        # of etcd's shape (16 lower-case hex digits) is skipped; "local member id: A1234567" is still flagged.
+        if (category == "record_identifier" and _ETCD_MEMBER_ID(text[start:end])
+                and _LOCAL_MEMBER(text[max(0, m.start() - 6):m.start()])):
             continue
         if group == "bare":
             end = _extend(category, text, start, end)
