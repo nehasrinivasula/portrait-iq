@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import threading
 import time
 from urllib.parse import parse_qs, urlsplit
 
@@ -28,6 +29,7 @@ from sqlalchemy.orm import Session
 from app.auth import (User, _b64decode, _b64encode, _configured_demo_credentials,
                       _sign, get_active_user, is_locked)
 from app import rti_image
+from app.audit import log_action
 from app.config import settings
 from app.db import get_db
 
@@ -94,4 +96,39 @@ def verify(x_original_uri: str = Header(default=""), db: Session = Depends(get_d
     # Check only: a download is not user activity, but a locked or signed-out session is refused.
     if owner is None or is_locked(db, owner):
         return Response(status_code=status.HTTP_403_FORBIDDEN)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _whole_file_sent(status_code: str, completion: str, content_range: str) -> bool:
+    """True when nginx finished a request that delivered the END of the file: a complete 200, or a
+    resumed (206) range that reached the last byte. A dropped connection never counts."""
+    if completion != "OK":
+        return False
+    if status_code == "200":
+        return True
+    if status_code == "206":
+        try:
+            span, total = content_range.removeprefix("bytes ").split("/")
+            return int(span.split("-")[1]) == int(total) - 1
+        except (ValueError, IndexError):
+            return False
+    return False
+
+
+@router.get("/done")
+def download_done(x_original_uri: str = Header(default=""), x_completion: str = Header(default=""),
+                  x_status: str = Header(default=""), x_content_range: str = Header(default=""),
+                  db: Session = Depends(get_db)):
+    """nginx post_action target, called when a download request has finished. Once the whole prepared
+    image has been delivered, remove it from the system (app/rti_image.py) rather than keep ~10 GB
+    for the rest of the keep time. Anything else (a dropped connection, someone else's request, a
+    forged call without a valid ticket) does nothing. Always 204: nginx ignores the answer."""
+    parts = urlsplit(x_original_uri)
+    file_id = next((k for k, v in FILES.items() if v == parts.path), None)
+    ticket = (parse_qs(parts.query).get("t") or [None])[0]
+    owner = ticket_user(ticket, file_id) if file_id else None
+    if (owner is not None and file_id == "rti-tools" and settings.rti_export_enabled
+            and _whole_file_sent(x_status, x_completion, x_content_range)):
+        log_action(db, owner.id, "rti_image_remove", "reason=downloaded", session_id=owner.session_id)
+        threading.Thread(target=rti_image.remove_quietly, daemon=True).start()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

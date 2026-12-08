@@ -218,15 +218,17 @@ export const removeImage = () => apiFetch<ImageStatus>(IMAGE_API, { method: "DEL
 
 /** Whether the server is preparing the image (or has just been asked to), so the page keeps checking. */
 export const isPreparing = (s: ImageStatus | null) => s?.state === "preparing";
+/** Keep checking while it is being prepared, and while it is ready (it goes away once downloaded). */
+export const shouldPoll = (s: ImageStatus | null) => s?.state === "preparing" || s?.state === "ready";
 
 function ImageDownload() {
   const [state, setState] = useState<"idle" | "checking" | "missing" | "error">("idle");
   const [image, setImage] = useState<ImageStatus | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // While the server prepares the image, check on it. Stops when it is ready, failed, or this page closes.
+  // While the server prepares the image (and while it waits to be downloaded), check on it.
   useEffect(() => {
-    if (!isPreparing(image)) return;
+    if (!shouldPoll(image)) return;
     const t = setInterval(() => { getImageStatus().then(setImage).catch(() => {}); }, IMAGE_POLL_MS);
     return () => clearInterval(t);
   }, [image]);

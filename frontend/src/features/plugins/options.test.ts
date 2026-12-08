@@ -233,4 +233,12 @@ describe("RTI tools image, prepared on demand", () => {
     for (const done of ["ready", "failed", "none", "expired", "off"]) expect(isPreparing(s(done))).toBe(false);
     expect(isPreparing(null)).toBe(false);
   });
+
+  it("also keeps checking while the image is ready, so the page notices it went away after the download", async () => {
+    const { shouldPoll } = await import("./RtiExportGuide");
+    const s = (state: string) => status(state) as never;
+    expect(shouldPoll(s("ready"))).toBe(true);
+    expect(shouldPoll(s("preparing"))).toBe(true);
+    for (const idle of ["none", "failed", "expired", "off"]) expect(shouldPoll(s(idle))).toBe(false);
+  });
 });

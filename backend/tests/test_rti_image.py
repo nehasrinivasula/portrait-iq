@@ -11,6 +11,7 @@ import pytest
 pytest.importorskip("fastapi")
 
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 from app import rti_image
 from app.auth import User, get_current_user
@@ -60,6 +61,9 @@ def runner(monkeypatch):
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.setattr("app.auth.is_locked", lambda *_: False)
+    monkeypatch.setattr(settings, "demo_auth_username", "demo-test")
+    monkeypatch.setattr(settings, "demo_auth_password", SecretStr("x" * 24))
+    monkeypatch.setattr(settings, "auth_token_secret", SecretStr("s" * 32))
     engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
     Base.metadata.create_all(engine)
     Session = sessionmaker(bind=engine)
@@ -236,3 +240,48 @@ def test_script_failures_have_their_own_exit_code_and_leave_nothing(node, env, c
     r = _run(node, **env)
     assert r.returncode == code, r.stdout + r.stderr
     assert list(node.tools.iterdir()) == []
+
+
+# -- removing it once it has been downloaded ---------------------------------------------------------------
+
+@pytest.mark.parametrize("status_code, completion, rng, whole", [
+    ("200", "OK", "", True),
+    ("200", "", "", False),                              # connection dropped part way
+    ("206", "OK", "bytes 100-9999/10000", True),         # a resumed download that reached the end
+    ("206", "OK", "bytes 0-4999/10000", False),          # a range that stopped early
+    ("206", "", "bytes 100-9999/10000", False),
+    ("206", "OK", "garbage", False),
+    ("403", "OK", "", False),
+])
+def test_only_a_finished_delivery_of_the_end_of_the_file_counts(status_code, completion, rng, whole):
+    from app import downloads
+    assert downloads._whole_file_sent(status_code, completion, rng) is whole
+
+
+def _done(client, runner, uri, **h):
+    headers = {"X-Original-URI": uri, "X-Completion": "OK", "X-Status": "200", **h}
+    return client.get("/api/downloads/done", headers=headers)
+
+
+def test_a_finished_download_removes_the_prepared_image(client, runner, monkeypatch):
+    import threading
+    client.post("/api/downloads/rti-tools/prepare")
+    pod = _only(runner)
+    pod.phase, pod.ready = "Running", True
+    url = client.post("/api/downloads/rti-tools/ticket").json()["url"]
+    ran = threading.Event()
+    real = rti_image.remove_quietly
+    monkeypatch.setattr(rti_image, "remove_quietly", lambda: (real(), ran.set()))
+    assert _done(client, runner, url).status_code == 204
+    assert ran.wait(5) and runner.pods == {}
+
+
+def test_an_unfinished_or_unticketed_download_removes_nothing(client, runner):
+    client.post("/api/downloads/rti-tools/prepare")
+    pod = _only(runner)
+    pod.phase, pod.ready = "Running", True
+    url = client.post("/api/downloads/rti-tools/ticket").json()["url"]
+    assert _done(client, runner, url, **{"X-Completion": ""}).status_code == 204
+    assert _done(client, runner, "/downloads/rti-tools.tar?t=forged").status_code == 204
+    assert _done(client, runner, "/downloads/rti-tools.tar").status_code == 204
+    assert len(runner.pods) == 1 and runner.deleted == []

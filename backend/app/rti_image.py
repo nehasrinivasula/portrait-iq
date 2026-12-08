@@ -232,6 +232,14 @@ def remove() -> dict:
     return status_dict()
 
 
+def remove_quietly() -> None:
+    """remove() for a background thread: nobody is waiting for the answer, so failures go to the log."""
+    try:
+        remove()
+    except Exception:      # noqa: BLE001
+        log.exception("rti image: could not remove the image after it was downloaded")
+
+
 # -- routes ----------------------------------------------------------------------------------------------
 
 @router.get("/rti-tools/status")
