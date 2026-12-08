@@ -33,6 +33,12 @@ on this bench, at most 1 hour per all-devices request (start and end in the
 same hour), about 26k rows per hour. Event categories 0–5 are valid; an
 invalid one returns HTTP 500.
 
+Every feature that reaches beyond our own namespace (Kubernetes diagnostics, core dumps, live capture,
+RTI, CMS snap building, Prometheus export, the TSDB viewer, Grafana, firewall) is an off-by-default switch in
+`deploy/lab.mk`. [docs/CONFIGURATION.md](../docs/CONFIGURATION.md#switches-that-need-approval) lists each with
+what it touches; get approval before turning one on. Results recorded on the lab so far are in
+[docs/HANDOFF.md](../docs/HANDOFF.md#4-what-has-been-tried-on-real-hardware).
+
 ## Connecting your laptop
 
 The lab switch has no DHCP, so give your ethernet adapter a fixed address:

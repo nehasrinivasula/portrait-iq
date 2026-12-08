@@ -10,11 +10,12 @@ has anything in it:
     metadata.json            the run, the export and the environment (A-3)
     audit.json               what was done: setup, the run's tools and settings, each tool's outcome, the export
     logs/events.jsonl        every stored event of the run, one JSON object per line
-    logs/summary.json        per-file counts and completeness issues
-    privacy/report.json      the PHI/PII scan report for the run: its log events, the tool output and the system files
+    logs/summary.json        per-file counts, completeness issues and the list of original files
+    logs/raw/                the original log files as pulled or imported (masked in a masked export)
+    privacy/report.json      the PHI/PII scan report for the run: its log events, the original log files, the tool output and the system files
     tools/results.json       each diagnostic's summary, warnings or error
     tools/<tool>/...         the files each diagnostic produced
-    system/manifest.json     the 8 troubleshooting files teams ask for: included, or missing and what is needed
+    system/manifest.json     the 7 troubleshooting files teams ask for: included, or missing and what is needed
     system/<item>/...        the ones that could be collected
     findings/findings.json   what the analysis engine found
 

@@ -214,10 +214,10 @@ class Settings(BaseSettings):
 
     # SCRUM-105: Prometheus TSDB export. A full copy of the Prometheus
     # database can only be read from the node's filesystem (the admin
-    # snapshot API is off and does not serve files, and the PVC lives in
-    # another namespace). So a short-lived, privileged pod runs as root, reads
-    # the Prometheus data dir from the node over a read-only hostPath, and
-    # writes a compressed native-TSDB tar onto the backend's own data volume
+    # snapshot API does not serve files, and the PVC lives in another
+    # namespace). So the app asks Prometheus for a snapshot, and a short-lived
+    # NON-root pod reads that snapshot from the node over a read-only hostPath
+    # and writes a compressed native-TSDB tar onto the backend's own data volume
     # -- never through the base64-exec path, which is for small files.
     # Empty hostPath leaves the collector off (like grafana_base_url).
     prometheus_tsdb_hostpath: str = ""

@@ -11,35 +11,43 @@ UW-Madison Capstone, Fall 2026, sponsored by GE HealthCare.
 
 ## Status
 
-Working end to end for logs, in progress for the rest. What exists today:
+Built and tested end to end; **ready for mentor review and a lab trial**. Hardware results are
+limited: see [what has been tried on real hardware](docs/HANDOFF.md#4-what-has-been-tried-on-real-hardware).
+Start with the [hand-off guide](docs/HANDOFF.md).
 
 | Area | State |
 |---|---|
-| Login and session handling | Working. Local demo login (not GE SSO), signed tokens, 5-minute idle lock, and an [auditable session timeline](backend/README.md#audit-timeline-scrum-36) |
-| Connectivity preflight | Working. Bounded TCP checks against a target before diagnostics start |
-| Log acquisition | Working. Local files/folders/ZIPs and uploads; Box (tested against a mock); the Axone log export API (tested on the lab system). Exact time frames, device selection, only-new-files, size and time limits |
-| Common log format | Working. Portrait CSV and Kubernetes pod logs convert to one event shape; every row is either stored or counted as rejected |
-| Central log storage and search | Working. One query across every source and device (time, device, source, category, severity, text), cursor paging, facet counts |
-| Unified Log View | Working. All entries of a collection in one time-ordered stream, with a completeness report that names anything missing |
-| Tool plugins | Netshoot and tshark run as Kubernetes pods. UMF RTI and hub import are stubs |
+| Login and session handling | Local demo login (not GE SSO), signed tokens, 5-minute idle lock, an [auditable session timeline](backend/README.md#audit-timeline-scrum-36), and a wipe of everything stored at sign-out |
+| Home | Reachability check, device finder, recent runs, log sources and exports |
+| Diagnostics | Netshoot, tshark (import and live), UMF RTI, Kubernetes diagnostics, core dumps, Grafana health, Prometheus export with a viewer, firewall settings. Each runs as a short-lived pod or a bounded read, with limits and progress |
+| Log acquisition | Local files, folders, ZIPs and uploads; Box (tested against a mock only); the Axone log export API (tested on the lab); CMS log snaps (tested on the lab) |
+| Common log format | Portrait CSV and Kubernetes pod logs convert to one event shape; every row is stored or counted as rejected. What it drops is in [common_log_format.md](backend/docs/common_log_format.md#what-standardizing-drops) |
+| Log view | One time-ordered stream across sources and devices, filters, completeness report, insights, metrics and a PHI/PII scan |
 | Analysis | Five findings from the sample logs. Manual matching always returns "unconfirmed" until real manuals are ingested |
-| Deployment | Image build and lab deploy to the MiniEdge via `make` (see `deploy/README.md`) |
-| Frontend | React app with login, prerequisites check, and a system info panel. Collection and log screens are not built yet |
+| Export | One zip: events, original log files, audit trail, privacy report, tool output, system files and findings, masked by default. [Layout](docs/HANDOFF.md#what-is-in-an-export-zip) |
+| Deployment | Image build and lab deploy to the MiniEdge via `make`; every feature that reaches beyond our namespace is an opt-in switch ([list](docs/CONFIGURATION.md#switches-that-need-approval)) |
+| Frontend | React app: Home, Run, results pages, Logs, Export, Audit log, Grafana viewer |
 
-What is deliberately not built yet is listed in
-[backend/README.md](backend/README.md#deliberately-not-built-yet).
+What is not built is listed in [docs/HANDOFF.md](docs/HANDOFF.md#8-not-built-or-known-limits).
 
 ## Repo layout
 
 - `backend/`: FastAPI backend. [backend/README.md](backend/README.md) has the
-  setup steps, every endpoint, and how each part works.
-- `frontend/`: React + TypeScript + Vite app. `/api` is proxied to the backend
-  in development.
+  setup steps, every endpoint, and how each part works;
+  [backend/docs/common_log_format.md](backend/docs/common_log_format.md) describes the
+  standard event shape and how to add a log source.
+- `frontend/`: React + TypeScript + Vite app ([frontend/README.md](frontend/README.md)).
+  `/api` is proxied to the backend in development.
 - `deploy/`: Kubernetes manifests, tool image build, and lab scripts.
   [deploy/README.md](deploy/README.md) walks through the lab setup.
-- `docs/`: [PROJECT_CONTEXT.md](docs/PROJECT_CONTEXT.md) (requirements,
-  lab diagram, workflow) and [plugins-api.md](docs/plugins-api.md) (plugin
-  endpoints for the frontend).
+- `tools/tsdb-viewer/`: loads an exported Prometheus archive into a local Grafana on a
+  workstation ([README](tools/tsdb-viewer/README.md)).
+- `docs/`: [HANDOFF.md](docs/HANDOFF.md) (start here),
+  [CONFIGURATION.md](docs/CONFIGURATION.md) (settings and approval switches),
+  [PROJECT_CONTEXT.md](docs/PROJECT_CONTEXT.md) (requirements, lab diagram, workflow),
+  [plugins-api.md](docs/plugins-api.md) (plugin endpoints),
+  [PHI-PII-COLLECTION-POINTS.md](docs/PHI-PII-COLLECTION-POINTS.md) (where patient data can enter) and
+  [workstation-smoke-test.md](docs/workstation-smoke-test.md).
 - `Makefile`: one-command targets for setup, tests, local run and lab deploy.
   `make help` lists them.
 
@@ -52,6 +60,9 @@ make setup      # creates backend/.venv, installs dependencies and the secret-sc
 make test       # backend and frontend tests
 make dev        # backend at http://localhost:8000/docs
 ```
+
+No cluster? `make dev-nocluster` runs the backend with fake tool pods and a built-in demo login, so
+the whole UI can be tried on a laptop (nothing it shows is real lab data).
 
 The backend needs a local login before you can use any endpoint. Copy
 `backend/.env.example` to `backend/.env` and set `DEMO_AUTH_USERNAME`,

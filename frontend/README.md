@@ -11,20 +11,29 @@ The dev server proxies `/api` to the backend (`API_TARGET`, see
 `vite.config.ts`). Sign in with the login configured in the backend's
 environment; never put those values in this repository.
 
-## Connection setup (SCRUM-99)
+## Pages
 
-Open **Connect** before running diagnostics. The screen collects a system IP,
-username, and password; first calls the bounded `/api/connectivity-check`
-preflight, then calls `/api/connect` only when the target is reachable. The
-password stays only in the submitted request and the page clears it afterward;
-it is not kept in browser storage, URLs, responses, or audit records.
+| Route | Page | What it does |
+|---|---|---|
+| `/login` | Login | Local demo login; the token is kept only for the browser session |
+| `/` | Home | Reachability check for an IP, device finder, recent runs, log sources, exports |
+| `/run` | Run | Choose tools, limits and namespace, an optional log pull and CMS snap, and watch progress |
+| `/jobs/:id/results` | Results | One card per tool, then a page per tool (`/results/:tool`): network checks, Kubernetes diagnostics, tshark, RTI, core dumps, Prometheus export |
+| `/jobs/:id/results/prometheus_tsdb/viewer` | TSDB viewer | Opens an exported Prometheus archive in an embedded Grafana (needs the viewer switch, see [CONFIGURATION](../docs/CONFIGURATION.md)) |
+| `/grafana` | Grafana viewer | Embedded Grafana health view |
+| `/jobs/:id/timeline` | Timeline | A packet capture lined up with the logs from the same minutes |
+| `/logs` | Logs | Every stored event with filters, insights, metrics, import and the PHI/PII scan |
+| `/export`, `/export/:id`, `/jobs/:id/export` | Export | Pick a run, imported logs or all logs; masking; progress; download |
+| `/audit` | Audit log | Who did what, in order |
 
-The resulting namespace, resolved node IPs, and tool-host interfaces are shown
-as a starting configuration and carried in browser memory with the target IP
-to **Run diagnostics**. Credentials are not part of that handoff. DDS domain
-IDs remain explicitly "Not detected" until an approved RTI discovery
-integration is available. This local flow is not GE SSO and does not claim to
-authenticate to a real GE system.
+Code lives in `src/features/<page>/`; the API client for each is next to it
+(`*Api.ts`) with its tests. `src/validation.ts` mirrors the backend's
+`validation.py`, so a bad value is caught in the form before a run starts.
+`npm test` runs the vitest suite, and `npm run build` type-checks and builds the static site. The sign-out dialog (`features/cleanup/`) asks what to do with leftover tool pods; signing out
+wipes everything stored.
+
+The IP check on Home calls the bounded `/api/connectivity-check` preflight
+(`features/connect/connectionApi.ts`). The browser never holds a lab password: nothing in the UI asks for one.
 
 ## Diagnostic runs after logout or idle lock (SCRUM-94)
 
