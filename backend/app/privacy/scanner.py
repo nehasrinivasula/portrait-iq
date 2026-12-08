@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Callable, Optional
 
-SCANNER_VERSION = 4
+SCANNER_VERSION = 5
 
 # Fields of a log event that are scanned. `message` is where nearly all of it is.
 FIELDS = ("message", "device_id", "process", "category")
@@ -183,8 +183,14 @@ def _hits_ssn(text: str) -> list[_Hit]:
     return out
 
 
+# systemd unit names look like an email ("getty@tty1.service", "user@0.service") but end in a unit type, which
+# is not a mail domain. Kubernetes node logs are full of them.
+_UNIT_TYPES = {"service", "socket", "timer", "mount", "automount", "target", "path", "scope", "slice", "swap", "device"}
+
+
 def _hits_email(text: str) -> list[_Hit]:
-    return [_Hit("email", HIGH, m.start(), m.end()) for m in _EMAIL.finditer(text)]
+    return [_Hit("email", HIGH, m.start(), m.end()) for m in _EMAIL.finditer(text)
+            if m.group().rsplit(".", 1)[-1].lower() not in _UNIT_TYPES]
 
 
 def _hits_phone(text: str) -> list[_Hit]:
@@ -321,10 +327,16 @@ def _extend(category: str, text: str, start: int, end: int) -> int:
     return max(end, m.end()) if m is not None else end
 
 
+_LOCAL_MEMBER = re.compile(r"local[_ .-]?$", re.IGNORECASE).search
+
+
 def _hits_labeled(text: str) -> list[_Hit]:
     out = []
     for m in _LABELED.finditer(text):
         category = next((c for c, g in _LABEL_NAMES if m.group(g)), None)
+        # etcd logs "local-member-id": a cluster member, not an insurance member.
+        if category == "record_identifier" and _LOCAL_MEMBER(text[max(0, m.start() - 6):m.start()]):
+            continue
         for group in ("dq", "sq", "bare"):
             if m.group(group) is not None:
                 start, end = m.start(group), m.end(group)
