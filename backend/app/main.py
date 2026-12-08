@@ -103,6 +103,19 @@ def login(credentials: LoginRequest, db: Session = Depends(get_db)):
     )
 
 
+@app.post("/api/auth/demo", response_model=TokenResponse)
+def demo_login(db: Session = Depends(get_db)):
+    """Demo branch only: sign in as the configured demo user with no password, so the app opens
+    straight to the home page. Never merge this into main."""
+    if not settings.demo_auth_username:
+        raise AuthError(status.HTTP_503_SERVICE_UNAVAILABLE, "Demo user not configured.", "not_configured")
+    user = User(id=settings.demo_auth_username, name=settings.demo_auth_username)
+    token, expires_at = create_access_token(user)
+    start_session(db, user)
+    log_action(db, user.id, "login", detail="outcome=success demo=auto", session_id=user.session_id)
+    return TokenResponse(access_token=token, expires_in=max(0, expires_at - int(time.time())))
+
+
 @app.post("/api/auth/logout", status_code=status.HTTP_204_NO_CONTENT)
 def logout(response: Response, leftovers: int = Query(0, ge=0, le=100000), db: Session = Depends(get_db),
            user: User = Depends(get_current_user)):

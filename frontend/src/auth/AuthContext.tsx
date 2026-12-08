@@ -36,9 +36,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [idleSecondsLeft, setIdleSecondsLeft] = useState<number | null>(null);
   const lastActivity = useRef(Date.now());
 
+  // Demo branch: no login screen. Get a token for the demo user without a password.
+  const demoLogin = useCallback(async () => {
+    const res = await apiFetch<{ access_token: string }>("/api/auth/demo", { method: "POST" });
+    tokenStore.set(res.access_token);
+    setUser(await apiFetch<User>("/api/auth/me"));
+  }, []);
+
   const logout = useCallback((reason?: "idle" | SignOutReason) => {
     tokenStore.clear();
     setUser(null);
+    demoLogin().catch(() => {}); // demo: any sign-out (manual, idle, expired) signs straight back in
     setNotice(
       reason === "idle"
         ? `You were signed out after ${IDLE_LABEL} of inactivity.`
@@ -63,12 +71,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Restore a session after refresh. A session the server locked answers 423,
   // which signs out through the handler above with the "locked" notice.
   useEffect(() => {
-    if (!tokenStore.get()) return setReady(true);
-    apiFetch<User>("/api/auth/me")
-      .then(setUser)
-      .catch(() => tokenStore.clear())
+    (tokenStore.get() ? apiFetch<User>("/api/auth/me").then(setUser) : Promise.reject())
+      .catch(() => { tokenStore.clear(); return demoLogin(); })
+      .catch(() => {}) // demo sign-in unavailable: fall back to the login page
       .finally(() => setReady(true));
-  }, []);
+  }, [demoLogin]);
 
   // Sign out after IDLE_MS without input; show a countdown for the final WARN_MS.
   useEffect(() => {
