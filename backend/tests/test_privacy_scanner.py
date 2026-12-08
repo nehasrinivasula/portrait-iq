@@ -434,3 +434,10 @@ def test_etcd_local_member_id_is_not_a_record_identifier():
     # a labelled member id (insurance) is still found, with or without a prefix word
     assert found("member_id: A1234567") == [("record_identifier", "A1234567")]
     assert found("remote-member-id=A1234567") == [("record_identifier", "A1234567")]
+
+
+def test_a_local_member_id_that_is_not_etcd_shaped_is_still_flagged():
+    assert found("local_member_id=A1234567") == [("record_identifier", "A1234567")]
+    assert found("Local Member ID: A1234567") == [("record_identifier", "A1234567")]
+    assert found('local member id: "8E9E05C52164694D"') != []      # etcd prints lower-case hex only
+    assert found("local-member-id=8e9e05c52164694d") == []         # etcd's own shape is skipped

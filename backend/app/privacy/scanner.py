@@ -328,15 +328,13 @@ def _extend(category: str, text: str, start: int, end: int) -> int:
 
 
 _LOCAL_MEMBER = re.compile(r"local[_ .-]?$", re.IGNORECASE).search
+_ETCD_MEMBER_ID = re.compile(r"[0-9a-f]{16}").fullmatch
 
 
 def _hits_labeled(text: str) -> list[_Hit]:
     out = []
     for m in _LABELED.finditer(text):
         category = next((c for c, g in _LABEL_NAMES if m.group(g)), None)
-        # etcd logs "local-member-id": a cluster member, not an insurance member.
-        if category == "record_identifier" and _LOCAL_MEMBER(text[max(0, m.start() - 6):m.start()]):
-            continue
         for group in ("dq", "sq", "bare"):
             if m.group(group) is not None:
                 start, end = m.start(group), m.end(group)
@@ -349,6 +347,11 @@ def _hits_labeled(text: str) -> list[_Hit]:
         while end > start and text[end - 1].isspace():
             end -= 1
         if end <= start or text[start:end].lower() in _PLACEHOLDERS:
+            continue
+        # etcd logs "local-member-id":"8e9e05c52164694d": a cluster member, not an insurance member. Only a value
+        # of etcd's shape (16 lower-case hex digits) is skipped; "local member id: A1234567" is still flagged.
+        if (category == "record_identifier" and _ETCD_MEMBER_ID(text[start:end])
+                and _LOCAL_MEMBER(text[max(0, m.start() - 6):m.start()])):
             continue
         if group == "bare":
             end = _extend(category, text, start, end)
