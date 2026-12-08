@@ -130,8 +130,10 @@ but keeps each requirement's intent.
 
 ## 7. Where things live in this repo
 
-- `README.md` and `backend/README.md`: setup, architecture, implemented vs stubbed.
-- `backend/app/`: FastAPI app (`auth.py`, `orchestrator/`, `collectors/`, `ingestion/`, `analysis/`, `audit.py`).
+- `docs/HANDOFF.md`: start here. What the app does, how each requirement is met, what has been tried on hardware, and what is not built.
+- `README.md` and `backend/README.md`: setup, architecture, endpoints.
+- `docs/CONFIGURATION.md`: every setting and the switches that need approval.
+- `backend/app/`: FastAPI app (`auth.py`, `orchestrator/`, `collectors/`, `sources/`, `ingestion/`, `storage/`, `analysis/`, `privacy/`, `packaging/`, `cleanup/`, `audit.py`).
 - `frontend/src/`: React UI (`auth/`, `features/`).
-- `prototypes/`: stakeholder demo HTML.
+- `deploy/` and `tools/`: lab deployment and the Prometheus archive viewer.
 - Check `git log origin/main` and the open PRs for current status. This file describes requirements, not progress.
