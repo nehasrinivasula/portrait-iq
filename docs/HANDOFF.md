@@ -75,7 +75,7 @@ what has been tried on real hardware is in [section 4](#4-what-has-been-tried-on
 | S-1, S-2 login; 5-minute lock, runs continue | `auth.py`; runs are independent of the token | Local demo login only |
 | S-3 where PHI/PII can be collected | [PHI-PII-COLLECTION-POINTS.md](PHI-PII-COLLECTION-POINTS.md) and the scanner (`privacy/`) | Pattern-based: "no known pattern found", not "no PHI" |
 | S-4 audit | `audit.py`, the Audit page, `audit.json` in every export | |
-| U-1 to U-3 branding, readability, guidance | GE colors and Source Sans; hints, an RTI export guide | Branding and the 1.5-foot readability check have not been reviewed against GE's guidelines |
+| U-1 to U-3 branding, readability, guidance | GE colors and Source Sans; hints, an RTI export guide | U-1 and U-2 are met (confirmed by the team) |
 | U-4 clear errors with next steps | Messages in `backend/app/messages.py` and each collector | |
 | R-1 offline | No runtime internet use; offline build targets and `make offline-audit` | |
 | R-2 keep partial results | A failed export step does not stop the others; `results.json` keeps each tool's outcome | |
