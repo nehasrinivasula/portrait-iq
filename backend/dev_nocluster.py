@@ -48,6 +48,7 @@ os.environ.setdefault("STAGING_DIR", str(_data / "staging"))
 # Fake pods: live capture costs nothing here, and device discovery uses it.
 os.environ.setdefault("TSHARK_LIVE_CAPTURE_ENABLED", "true")
 os.environ.setdefault("K8S_DIAGNOSTICS_ENABLED", "true")
+os.environ.setdefault("RTI_EXPORT_ENABLED", "true")   # the image-prepare flow, against a fake pod
 os.environ["SWEEP_TOOL_PODS_ON_STARTUP"] = "false"   # no cluster to sweep
 
 import time  # noqa: E402
@@ -96,8 +97,32 @@ class FakePodRunner:
             return k8s.ExecResult(1, "", "traceroute: simulated failure (dev_nocluster)")
         return k8s.ExecResult(0, f"{' '.join(argv)}: simulated ok\n", "")
 
-    def delete(self, name):
+    def delete(self, name, grace_period_seconds=0):
         time.sleep(self.DELAY_S / 2)
+        self.IMAGE_PODS.pop(name, None)
+
+    # The RTI tools image export pod (SCRUM-123): kept in the class so it outlives each
+    # get_pod_runner() call, and "ready" a few seconds after it is created. No file is written.
+    IMAGE_PODS: dict = {}
+    IMAGE_READY_AFTER_S = float(os.environ.get("DEV_FAKE_IMAGE_READY_S", "8"))
+
+    def create_manifest(self, *, name, tool, job_id, spec, deadline_s):
+        self.IMAGE_PODS[name] = (tool, time.monotonic())
+
+    def _image_state(self, name):
+        _tool, born = self.IMAGE_PODS[name]
+        ready = time.monotonic() - born >= self.IMAGE_READY_AFTER_S
+        return k8s.PodState("Running" if ready else "Pending", ready, None, "2026-12-08T10:00:00")
+
+    def list_tool_pods(self):
+        return [k8s.PodInfo(name=n, tool=t, job_id="adhoc", phase=self._image_state(n).phase, created_at="2026-12-08T10:00:00")
+                for n, (t, _b) in self.IMAGE_PODS.items()]
+
+    def read_state(self, name):
+        return self._image_state(name) if name in self.IMAGE_PODS else None
+
+    def wait_gone(self, name, timeout_s):
+        return name not in self.IMAGE_PODS
 
 
 k8s.get_pod_runner = lambda *_a, **_k: FakePodRunner()   # callers pass a namespace

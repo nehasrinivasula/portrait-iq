@@ -105,7 +105,8 @@ def _state_message(state: str, exit_code: int | None = None) -> str:
     if state == "preparing":
         return "Preparing the image. This takes several minutes; keep this page open."
     if state == "ready":
-        return f"The image is ready to download. It is removed from the system about {settings.rti_export_keep_minutes} minutes after it is ready."
+        return ("The image is ready to download. It is removed from the system as soon as the download finishes, "
+                f"or {settings.rti_export_keep_minutes} minutes after it is ready.")
     if state == "expired":
         return "The prepared image was removed from the system (its time ran out). Prepare it again to download it."
     if state == "failed":

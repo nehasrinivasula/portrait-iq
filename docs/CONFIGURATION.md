@@ -115,8 +115,13 @@ It is **not** removed, and stays until the keep time runs out or someone presses
 - a resumed download stops before the last byte;
 - the call that reports a finished download has no valid ticket (an expired ticket, or none): the
   request is ignored;
-- the node or the backend's host loses power or the pod is killed without the 20 s grace (a node crash
-  skips the cleanup); the next prepare, or `rm /opt/portrait-iq-tools/rti-tools.tar` on the node, clears it.
+- the node loses power, or the pod is killed without its 20 s grace (a crash skips the cleanup); the next
+  prepare, or `rm /opt/portrait-iq-tools/rti-tools.tar` on the node, clears it.
+
+It can also be removed **too early**: nginx counts a download as finished once it has handed the last bytes
+to the socket, not when the laptop has them, so a connection that drops in the final few MB can still be
+reported as finished. The engineer then presses the button again. (Checked with nginx 1.27.3: a large file
+abandoned part way is not reported as finished; a small one abandoned late is.)
 
 The download works once per prepare: after it finishes, the next engineer prepares the image again.
 `make rti-tools-image` is a manual fallback that leaves the image on the node for good.
