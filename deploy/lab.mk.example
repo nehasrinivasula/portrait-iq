@@ -56,10 +56,10 @@ NODE_PORT            = 30080
 # leaves the tool off. Find it on the node with:
 #   PV=$(kubectl -n compute get pvc -o jsonpath='{range .items[*]}{.spec.volumeName}:{.metadata.name}{"\n"}{end}' | grep -i prometheus | head -1 | cut -d: -f1)
 #   kubectl get pv "$PV" -o jsonpath='{.spec.hostPath.path}'
-# WARNING: when set, this runs a short-lived ROOT pod with a read-only hostPath
-# onto that dir -- a privileged tool pod, like core dumps -- and writes a multi-GB archive
-# into every run (needs the 40Gi data PVC, and adds heavy disk I/O near etcd).
-# Have the bench owners sign off before enabling it.
+# The app asks Prometheus for a snapshot (set PROMETHEUS_TSDB_URL below; Prometheus must run with
+# --web.enable-admin-api), then a short-lived NON-root pod with a read-only hostPath onto that dir
+# archives the snapshot onto our data volume. It still writes a multi-GB archive into the run
+# (needs the 40Gi data PVC) and adds heavy disk I/O near etcd. Have the bench owners sign off first.
 # PROMETHEUS_TSDB_HOSTPATH = /opt/local-path-provisioner/pvc-..._compute_prometheus-...-db-...-0
 # Core dump files: true to turn on, then make deploy. Runs a short-lived root
 # pod per node that reads /var/crash and the hostPath / emptyDir volumes behind
@@ -100,8 +100,8 @@ SECRETS_DIR          =
 
 # CMS log snaps (SCRUM-112 follow-up): CMS is the axone-compute-management service in the
 # compute namespace (port 80, no login seen on the lab). With the URL set, an export can
-# download the newest existing snap (a zip; it cannot be masked). Use the DNS name, not the
-# ClusterIP, which changes when the service is recreated.
+# download the newest existing snap (a zip). A masked export holds a masked copy. Use the DNS
+# name, not the ClusterIP, which changes when the service is recreated.
 # CMS_BASE_URL = http://axone-compute-management.compute.svc.cluster.local
 # true lets the app ask the CMS to BUILD a snap for a window: that writes a file on a live
 # GE service (a 5-minute snap was ~63 MB), so get approval first. It also lets the app delete a
@@ -111,3 +111,9 @@ SECRETS_DIR          =
 # data volume, so a restart does not lose them. Deleting that file or the volume forgets them: delete any
 # leftover snap by hand on the CMS first.
 # CMS_GENERATE = true
+
+# View an exported Prometheus archive in a throwaway Grafana inside the app (SCRUM-131). Needs
+# `make tool-images` (or the offline equivalents) so the Prometheus and Grafana images are on the node.
+# TSDB_VIEWER = true
+# In-cluster Prometheus for the snapshot admin API used by the TSDB export above.
+# PROMETHEUS_TSDB_URL = http://<prometheus-service>.<namespace>.svc.cluster.local:9090

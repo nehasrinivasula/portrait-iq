@@ -1,13 +1,25 @@
-# Portrait IQ backend — skeleton
+# Portrait IQ backend
 
-This is a starting skeleton, not a finished backend. It's structured to match the
-five-layer architecture we discussed: frontend → orchestrator API → collectors →
-event store → analysis engine, with knowledge lookup and analytics as separate,
-pluggable consumers.
+FastAPI service behind the Portrait IQ UI: login, tool plugins that run as Kubernetes pods, log
+acquisition and ingestion, central log storage, analysis, the PHI/PII scanner, the audit trail, the
+export zip and the end-of-session wipe. For the whole-project picture start with
+[docs/HANDOFF.md](../docs/HANDOFF.md); settings are in [docs/CONFIGURATION.md](../docs/CONFIGURATION.md).
 
-Nothing here has been run against real lab hardware. Treat every `TODO` as a
-task, and treat anything that *does* run (the CSV parser, the rule thresholds)
-as provisional, built from the 35 sample log files, not a full spec.
+The full, always-current endpoint list is the interactive API page at `/docs` when the backend runs.
+Prefixes, as mounted in `app/main.py` (every one except `/health` and login needs the bearer token):
+
+| Prefix | What |
+|---|---|
+| `/api/auth`, `/health` | Login, logout, who am I, health |
+| `/api` (orchestrator) | `connectivity-check`, `connect`, `plugins`, `devices`, `discover`, `jobs` (+ `/results`, `/findings`, `/summary`), `uploads` |
+| `/api` (packaging) | `jobs/{id}/package` (+ `/preview`, `/download`) and `exports` for imported, all and set exports |
+| `/api/sources` | Log sources, remote file lists, acquire, local upload, CMS status, generate and cleanup |
+| `/api/logs` | Events, facets, metrics, sequences, collections, privacy scan and categories |
+| `/api/tasks` | Background task status (pulls, scans, exports) |
+| `/api/audit`, `/api/cleanup` | Audit log; the sign-out wipe choice |
+| `/api` (timeline) | `jobs/{id}/timeline`: capture and logs together |
+| `/api/downloads` | Short-lived download tickets |
+| `/api/tsdb-viewer`, `/api/tsdb-view` | Open and proxy the Prometheus archive viewer |
 
 ## SCRUM-32 — Login: frontend handoff
 
@@ -60,7 +72,7 @@ app/
   audit.py                 Audit log helper, used everywhere an action happens
 
   orchestrator/
-    routes.py            HTTP endpoints: connect, discover, jobs, findings, package
+    routes.py            HTTP endpoints: connect, discover, jobs, findings, uploads
     jobs.py               Job state machine (queued -> running -> done/failed), run in
                           the background after POST /jobs; results.json per job
 
@@ -68,8 +80,10 @@ app/
     base.py               Plugin contract: configure(), run(), cleanup(), resource limits
     registry.py            The list of plugins; the orchestrator looks them up by name
     k8s.py                 Starts, execs into and deletes tool pods in our namespace
-    netshoot.py, tshark.py    Working (SCRUM-39), see "Tool plugins" below
-    rti.py, hub_import.py     Stubs
+    netshoot.py, tshark.py, rti.py, firewall.py, grafana.py,
+    k8s_diagnostics.py, core_dumps.py, prometheus_tsdb.py     Working, see "Tool plugins" below
+    capture_timeline.py   Lines a capture up with the logs from the same minutes
+    hub_import.py         Stub (import a hub log with Import log files instead)
                           To add a tool: one new file here + one line in PLUGINS in registry.py.
 
   uploads.py             Files a field engineer hands in (POST /api/uploads), e.g. a .pcap
@@ -81,6 +95,8 @@ app/
     axone_client.py          Client for GE's log export API (all 8 endpoints)
     axone_export.py          Log source that pulls hour by hour from that API
     box.py                   Optional Box folder (needs internet + credentials)
+    cms_client.py, cms_snaps.py   CMS log snaps: list, build, download, delete
+    devices.py               Known devices, for the device picker
     service.py                acquire(): only-new-files, limits, safe ZIPs, audit
     routes.py                  /api/sources endpoints
 
@@ -88,6 +104,7 @@ app/
     schema.py             NormalizedEvent — the one shape everything downstream reads
     parsers/
       portrait_csv.py     Real parser, built from the 35 sample files you uploaded
+      k8s_log.py          Kubernetes pod logs (built from synthetic tests; not yet checked on a real lab log)
       compute_csv.py      Stub — we don't have a sample of this format yet
     pipeline.py            Glue: find files, pick a parser, write normalized events
 
@@ -110,6 +127,14 @@ app/
   reporting/
     summary.py             One readable diagnostic summary per run (Markdown / JSON)
 
+  privacy/                 PHI/PII scanner, masking and the scan service
+  packaging/               The export zip (service.py), CMS snap zips (snapzip.py), routes
+  cleanup/                 Sign-out and idle wipe of pods, rows and files
+  tasks/                   Background tasks: launcher, runner, handlers, status
+  discovery/, connectivity/, timeline/   Device finder, TCP preflight, capture timeline
+  viewer/                  Prometheus archive viewer (opt-in)
+  validation.py, messages.py   Input checks and the plain-language error text
+
   knowledge/
     lookup.py               Signal -> manual entry. Returns "unconfirmed" until
                              real manuals are ingested — see Marco's feedback,
@@ -120,27 +145,14 @@ app/
                              the Andrew Welch "how often is Hub A used" idea,
                              deliberately kept separate from the analysis engine.
 
-tests/
-  test_ingestion_pipeline.py   Proves the real parser works end to end
+tests/                       pytest suite, one file per area (`make test`)
 ```
-
-## This week's two features, in this skeleton
-
-1. **Event store.** Live in `ingestion/` and `models.py::NormalizedEvent`. The
-   parser in `parsers/portrait_csv.py` is real and tested — start by pointing
-   `pipeline.ingest_directory()` at your own log exports and checking the numbers
-   against what you already know from the 35 sample files.
-2. **Connection setup and device discovery.** `POST /connect` in
-   `orchestrator/routes.py` now performs a bounded TCP preflight and returns
-   safe starting settings for the Connect screen. `GET /discover` and the
-   collector layer remain the extension points for approved, real device and
-   RTI/DDS discovery; a target IP alone must not be used to guess those values.
 
 ## Running it
 
-Use Python 3.10 through 3.13. The source uses Python 3.10 union type syntax,
-and the currently pinned Pydantic release does not support Python 3.14.
-Use Python 3.12 (the pinned pandas has no prebuilt wheel for 3.13).
+Use Python 3.12 for development (the source needs 3.10 or newer, the pinned Pydantic does not
+support 3.14, and the pinned pandas has no prebuilt wheel for 3.13). The backend image uses the
+Ubuntu 22.04 base's own Python.
 
 ```bash
 cd backend
@@ -152,6 +164,9 @@ uvicorn app.main:app --reload
 # API docs at http://localhost:8000/docs
 pytest tests/
 ```
+
+Without a cluster, `python dev_nocluster.py` (or `make dev-nocluster`) runs the backend with fake tool
+pods and a printed demo login; never use it on the lab box.
 
 ## Diagnostic limits (SCRUM-107)
 
@@ -194,7 +209,7 @@ worker capacity.
 
 ## Connection setup (SCRUM-99)
 
-The protected `POST /api/connect` endpoint supports the **Connect** screen.
+The protected `POST /api/connect` endpoint returns derived starting settings (no page calls it today; the UI uses the connectivity check).
 It accepts an IP address plus request-scoped credentials and returns a bounded
 TCP preflight plus initial run settings. The password is a `SecretStr`, is
 redacted while the request runs, and is never returned, stored, or included in
@@ -424,6 +439,10 @@ Acquired files are raw logs and may contain patient or staff data. They stay in 
 folder and are never written to the audit log. All collection points are listed in
 [docs/PHI-PII-COLLECTION-POINTS.md](../docs/PHI-PII-COLLECTION-POINTS.md).
 
+## Export zip
+
+Built by `packaging/service.py`: `POST /api/jobs/{id}/package` for a run, `POST /api/exports` for imported logs, everything, or a set. Layout, masking rules and what a masked export leaves out are in [docs/HANDOFF.md](../docs/HANDOFF.md#what-is-in-an-export-zip) and [PHI-PII-COLLECTION-POINTS.md](../docs/PHI-PII-COLLECTION-POINTS.md) (rows 12 and 19). `logs/raw/` holds the original files; see [what standardizing drops](docs/common_log_format.md#what-standardizing-drops).
+
 ## Central log storage and the unified log view
 
 Every log that goes through `ingestion.pipeline.ingest_file` ends up in one
@@ -610,7 +629,7 @@ caller asks for `mask=true`.
 | `GET /api/logs/events`, `GET /api/logs/collections/{id}/events` | Each event now has `privacy_scanned`, `sensitive` (flags) and `masked`. Add `mask=true` to get `[REDACTED:<kind>]` in place of flagged text (positions are then omitted, for network identifiers too). An event the current scanner has not judged is scanned on the spot for that response, and an event whose stored flags cannot be read is withheld entirely (`[REDACTED:unreadable]`), so `mask=true` never returns unchecked text. Filters: `flagged=true/false` (`false` means judged clean by the *current* scanner), `flag_category=ssn` (repeatable) |
 | `GET /api/logs/metrics?mask=true` | Counts only, no log text. Withholds the group values for `process`, `category`, `device` and `component` (log fields that can hold flagged text); `source` is a fixed vocabulary and stays. Audited as `logs_metrics_view` with filter names, never values |
 | `GET /api/logs/facets?mask=true` | Withholds the `devices` and `categories` lists: those are log fields that can hold flagged text, and the table masks them |
-| `GET /api/logs/collections/{id}/privacy`, `GET /api/logs/privacy` | Report for one collection, or for every event (what the Logs page shows with no run chosen): events, how many were scanned by the current scanner (`all_scanned`), flagged events, flags by kind, confidence and field, and per file. Counts only. `all_scanned` is false for a collection with no events. `ingest_complete` is true only when everything pulled in was stored (no rejected rows or failed files; for "all", true for every collection; a finished run that holds no logs, such as a Netshoot-only run, is not counted against it, but a running or failed one is) and is false when that cannot be told. **The packaging step should include the report and refuse to call a package scanned unless `complete_for_packaging` is true** (`all_scanned` and `ingest_complete`) |
+| `GET /api/logs/collections/{id}/privacy`, `GET /api/logs/privacy` | Report for one collection, or for every event (what the Logs page shows with no run chosen): events, how many were scanned by the current scanner (`all_scanned`), flagged events, flags by kind, confidence and field, and per file. Counts only. `all_scanned` is false for a collection with no events. `ingest_complete` is true only when everything pulled in was stored (no rejected rows or failed files; for "all", true for every collection; a finished run that holds no logs, such as a Netshoot-only run, is not counted against it, but a running or failed one is) and is false when that cannot be told. **The export includes this report as `privacy/report.json` (counts only) and says in it whether the scan was complete (`complete_for_packaging`)** (`all_scanned` and `ingest_complete`) |
 | `POST /api/logs/collections/{id}/privacy/scan`, `POST /api/logs/privacy/scan` | Scans events the current scanner has not judged yet (older data, or after a rule change). Safe to repeat. Audited when it starts (`logs_privacy_scan_start`) and when it ends or fails (`logs_privacy_scan`). A very large scan runs inside the request; running it in the background is a follow-up |
 | `GET /api/logs/privacy/categories` | The kinds and what they mean |
 
@@ -704,10 +723,11 @@ What it contains:
 Personal data: messages, device names and component names go through the
 PHI/PII scanner, and flagged parts are shown as `[REDACTED:<category>]`, the
 same as the Logs page. IP and MAC addresses stay readable since they identify
-equipment. `mask=false` turns masking off for investigation. The export zip will carry this report as `SUMMARY.md` once the
-packaging step lands.
+equipment. `mask=false` turns masking off for investigation. The summary is an API only: it is not on a page and not in the export zip.
 
 ## Tool plugins (SCRUM-39)
+
+Plugins: `netshoot`, `tshark`, `rti`, `k8s_diagnostics`, `core_dumps`, `grafana`, `prometheus_tsdb`, `firewall` and the stub `hub_import`; `GET /api/plugins` lists what is loaded. Each feature that reaches beyond our namespace is off until its switch is set ([docs/CONFIGURATION.md](../docs/CONFIGURATION.md)); their request options are in [docs/plugins-api.md](../docs/plugins-api.md).
 
 Start a job with `POST /api/jobs?target_ip=...`. It returns at once with
 status `queued`; poll `GET /api/jobs/{id}`, then read each plugin's summary,
@@ -793,18 +813,7 @@ Text from the Netshoot and tshark tools is scanned the same way when a package i
 
 ## Deliberately not built yet
 
-- GE SSO / production identity-provider integration (the current auth is local-demo only)
-- Real device discovery/SSH (Kubernetes access exists only for tool pods, `collectors/k8s.py`)
-- The UMF RTI and hub import plugins
-- The compute-platform log parser (`parsers/compute_csv.py` — need a sample)
-- Manual/documentation matching (`knowledge/lookup.py` always returns unconfirmed)
-- Downloading a whole collection as CSV/NDJSON (the unified view pages through it; an export route would reuse `storage.events.iter_events`)
-- Full-text search index, and reconciled device ids / category names across sources
-- Analytics endpoints (`analytics/service.py` has no route pointing to it)
-- Masking in a CSV/NDJSON export: reuse `privacy.scanner.mask_text` so an export honours the same `mask` option as the API
-- PHI/PII flags on analysis findings and in the audit log: findings store event ids and counts, never log text; the evidence text and coverage examples are masked when shown. Any new field that copies log text must be scanned too
-- Pattern detection for logs tied to no collection (it runs per collection; an upload or pull without a `job_id` has no findings to hold)
-- A Findings page in the UI
-
-Each of these is a natural next PR and doesn't require touching the others —
-that separation is the whole point of the layering.
+The current list, kept in one place: [docs/HANDOFF.md, section 8](../docs/HANDOFF.md#8-not-built-or-known-limits).
+In short: GE SSO, the compute-platform parser, manual matching, usage analytics, a Findings page, a filtered
+export, and the raw fields the standard event drops (the original files in the export's `logs/raw/` keep them).
+Any new field that copies log text must be scanned for PHI/PII too.
