@@ -79,8 +79,9 @@ NODE_PORT            = 30080
 # Let the app prepare the RTI tools image for field engineers to download, on demand, and
 # remove it again (after 2 hours, on Remove, on sign-out, or on failure), so the ~10 GB
 # copy is not kept on the node. The image must be in the node's runtime under RTI_IMAGE.
-# Mounts the node's filesystem read-only into one short-lived pod: get the mentors'
-# approval first. Default: false.
+# Runs one short-lived ROOT pod that mounts the node's whole filesystem read-only and reaches the node's
+# container runtime (it can read any file there and manage images; only its own writes are limited to the
+# tools folder): get the mentors' approval first, and do the first run with them watching. Default: false.
 # RTI_EXPORT           = true
 # RTI_IMAGE            = axone-umf-rtitools:temp
 # The QoS file in that image. The collector reaches each UMF domain over RTI

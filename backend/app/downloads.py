@@ -99,10 +99,11 @@ def verify(x_original_uri: str = Header(default=""), db: Session = Depends(get_d
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-def _whole_file_sent(status_code: str, completion: str, content_range: str) -> bool:
-    """True when nginx finished a request that delivered the END of the file: a complete 200, or a
-    resumed (206) range that reached the last byte. A dropped connection never counts."""
-    if completion != "OK":
+def _whole_file_sent(status_code: str, completion: str, content_range: str, method: str = "GET") -> bool:
+    """True when nginx finished a GET that delivered the END of the file: a complete 200, or a
+    resumed (206) range that reached the last byte. A dropped connection never counts, and neither
+    does a HEAD (a download manager, a link scanner, `curl -I`): it answers 200 with no body."""
+    if method != "GET" or completion != "OK":
         return False
     if status_code == "200":
         return True
@@ -118,7 +119,7 @@ def _whole_file_sent(status_code: str, completion: str, content_range: str) -> b
 @router.get("/done")
 def download_done(x_original_uri: str = Header(default=""), x_completion: str = Header(default=""),
                   x_status: str = Header(default=""), x_content_range: str = Header(default=""),
-                  db: Session = Depends(get_db)):
+                  x_method: str = Header(default=""), db: Session = Depends(get_db)):
     """nginx post_action target, called when a download request has finished. Once the whole prepared
     image has been delivered, remove it from the system (app/rti_image.py) rather than keep ~10 GB
     for the rest of the keep time. Anything else (a dropped connection, someone else's request, a
@@ -128,7 +129,7 @@ def download_done(x_original_uri: str = Header(default=""), x_completion: str = 
     ticket = (parse_qs(parts.query).get("t") or [None])[0]
     owner = ticket_user(ticket, file_id) if file_id else None
     if (owner is not None and file_id == "rti-tools" and settings.rti_export_enabled
-            and _whole_file_sent(x_status, x_completion, x_content_range)):
+            and _whole_file_sent(x_status, x_completion, x_content_range, x_method)):
         log_action(db, owner.id, "rti_image_remove", "reason=downloaded", session_id=owner.session_id)
         threading.Thread(target=rti_image.remove_quietly, daemon=True).start()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

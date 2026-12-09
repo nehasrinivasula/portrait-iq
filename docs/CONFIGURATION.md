@@ -21,7 +21,7 @@ it in `deploy/lab.mk` and runs `make deploy`. Ask the mentors before turning one
 | UMF RTI | `RTI = true` (+ `RTI_IMAGE`, `RTI_PEER`, ...) | `RTI_ENABLED`, `RTI_*` | A host-network pod from GE's rtitools image that listens (never publishes) on a DDS domain | The image and its security files come from GE |
 | CMS snap building | `CMS_GENERATE = true` | `CMS_GENERATE_ENABLED` | Lets the app ask the CMS to build a log snap, and delete the snaps it built after an export | Writes a file on a live GE service (about 63 MB per 5 minutes) |
 | Prometheus TSDB export | `PROMETHEUS_TSDB_HOSTPATH`, `PROMETHEUS_TSDB_URL` set | `PROMETHEUS_TSDB_*` | Asks Prometheus for a snapshot (needs its admin API), then a short-lived non-root pod archives it onto our volume | Adds heavy disk I/O on the node, near etcd, and a multi-GB archive |
-| RTI tools image download | `RTI_EXPORT = true` | `RTI_EXPORT_*` | A short-lived root pod reads GE's RTI image out of the node's container runtime (read-only mount of the node's filesystem, writable only at the tools folder) and the app serves it behind a login ticket; the pod deletes it after a complete download, the keep time, Remove, sign-out or a failure (see [When the image is removed](#when-the-rti-tools-image-is-removed)) | ~10 GB of node disk and a read of the node's filesystem while it exists |
+| RTI tools image download | `RTI_EXPORT = true` | `RTI_EXPORT_*` | A short-lived **root** pod mounts the node's whole filesystem read-only and `chroot`s into it to run the node's own `k3s ctr`, so it can reach the node's container runtime (containerd socket) and can do more than write files: it can read any file on the node and ask the runtime to list, export or manage images. The pod's own writes are limited to the tools folder, but that limit comes from the pod's script, not from a sandbox. It reads GE's RTI image out of the runtime and the app serves it behind a login ticket; the pod deletes it after a complete download, the keep time, Remove, sign-out or a failure (see [When the image is removed](#when-the-rti-tools-image-is-removed)) | ~10 GB of node disk and a read of the node's filesystem while it exists |
 | TSDB viewer | `TSDB_VIEWER = true` | `TSDB_VIEWER_*` | A short-lived pod with a throwaway Prometheus and Grafana to look at an exported archive | Memory on a small node; needs the viewer images imported first |
 | Grafana health | `GRAFANA_BASE_URL` set (+ a `GRAFANA_API_TOKEN` secret) | `GRAFANA_*` | A read-only snapshot over Grafana's HTTP API | Needs a read-only Grafana token |
 | Firewall settings | `FIREWALL_SSH_HOST_KEY` set (+ a `FIREWALL_SSH_KEY` secret) | `FIREWALL_SSH_*` | One SSH command on the node that prints the external firewall zone | Needs a dedicated, command-restricted key on the node ([deploy/README.md](../deploy/README.md#firewall-settings-scrum-126)) |
@@ -94,6 +94,18 @@ everything that imports files an engineer hands in.
 variables. If a feature seems off after you set its switch, run `make status` and check the pod's
 environment, then see [deploy/README.md](../deploy/README.md#troubleshooting).
 
+### First run on a node
+
+The export reads and writes about 10 GB. `nice` lowers only CPU priority; the pod also uses `ionice -c3`
+(idle disk priority) when the image has it. On the bench a 158 MB image import stalled the cluster's
+database for about 17 s, and the node had about 1 GB of available memory, so:
+
+- check where the tools folder lives before the first run: `df -h /opt` on the node (the default folder
+  is `/opt/portrait-iq-tools`) and that it is the disk you expect, with at least `RTI_EXPORT_MIN_FREE_GB` free;
+- do the first run with the mentors present, watching `free -h` and the cluster's health, and be ready to
+  press **Remove it from the system**, which stops the export;
+- the backend can't see the disk or memory use of the node while it runs; nothing slows the export down further.
+
 ## When the RTI tools image is removed
 
 With `RTI_EXPORT = true` the app prepares the ~10 GB image when someone presses the download button
@@ -105,6 +117,7 @@ With `RTI_EXPORT = true` the app prepares the ~10 GB image when someone presses 
 | Someone presses **Remove it from the system** | Yes |
 | The keep time runs out (`RTI_EXPORT_KEEP_MINUTES`, 120 by default, counted from when it is ready) | Yes |
 | The sign-out wipe or the backend's startup sweep deletes the pod | Yes (these deletes always give the pod 20 s to remove the file) |
+| Remove, the sign-out wipe or a delete **while it is still preparing**: the export is stopped at once and the half-written file removed (within the pod's 20 s grace) | Yes |
 | Preparing fails (image not on the node, no free space, export or check failed, timeout) | Yes, nothing is left behind |
 | A new prepare starts | Any file left by a crashed earlier one is cleared first |
 

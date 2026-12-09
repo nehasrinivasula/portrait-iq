@@ -63,10 +63,19 @@ H=/host
 DIR="$H$TOOLS"
 OUT="$DIR/rti-tools.tar"
 PART="$DIR/.rti-tools.tar.part"
+CHILD=""
 cleanup() { rm -f "$PART" "$OUT"; }
-trap 'exit 143' TERM INT
+# A shell runs a trap only after the foreground command ends, so the long jobs below run in the background
+# and are waited on; `wait` returns the moment TERM arrives. The trap stops the job first (so it cannot
+# write the file again), then exits, and the EXIT trap removes what is left.
+stop() { [ -n "$CHILD" ] && { kill "$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null; }; exit 143; }
+trap stop TERM INT
 trap cleanup EXIT
 cleanup
+bg() { "$@" & CHILD=$!; wait "$CHILD"; RC=$?; CHILD=""; return "$RC"; }
+# Lowest CPU priority, and lowest disk priority where the image has ionice: this moves ~10 GB.
+LOW="nice -n 19"
+command -v ionice >/dev/null 2>&1 && LOW="ionice -c3 nice -n 19"
 node() { chroot "$H" /usr/bin/env PATH="$NODE_PATH" "$@"; }
 
 if ! node $CTR images ls -q >/tmp/images.txt 2>/tmp/err.txt; then
@@ -80,13 +89,13 @@ if [ -z "$AVAIL" ] || [ "$AVAIL" -lt "$MIN_KB" ]; then
 fi
 
 echo "exporting $REF"
-timeout "$EXPORT_S" nice -n 19 chroot "$H" /usr/bin/env PATH="$NODE_PATH" $CTR images export "$TOOLS/.rti-tools.tar.part" "$REF"
+bg timeout "$EXPORT_S" $LOW chroot "$H" /usr/bin/env PATH="$NODE_PATH" $CTR images export "$TOOLS/.rti-tools.tar.part" "$REF"
 RC=$?
 if [ "$RC" -eq 124 ]; then echo "export timed out"; exit 24; fi
 if [ "$RC" -ne 0 ] || [ ! -s "$PART" ]; then echo "export failed (exit $RC)"; exit 23; fi
 
 echo "checking the archive"
-nice -n 19 tar -tf "$PART" >/dev/null || { echo "archive does not read end to end"; exit 25; }
+bg $LOW tar -tf "$PART" >/dev/null || { echo "archive does not read end to end"; exit 25; }
 chmod 644 "$PART"
 mv -f "$PART" "$OUT"
 touch /tmp/ready

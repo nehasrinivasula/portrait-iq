@@ -188,6 +188,10 @@ def node(tmp_path):
           *" ls "*) [ -n "$FAKE_LS_FAIL" ] && {{ echo "no socket" >&2; exit 1; }}; echo "$FAKE_IMAGES";;
           *" export "*)
             [ -n "$FAKE_EXPORT_FAIL" ] && exit 1
+            if [ -n "$FAKE_EXPORT_SLOW" ]; then   # a long export: some bytes written, then it keeps going
+              file="$(echo "$*" | sed 's/.*images export //; s/ .*//')"
+              echo partial > "{host}$file"; exec sleep 30
+            fi
             file="$(echo "$*" | sed 's/.*images export //; s/ .*//')"
             cd "{scratch}" && echo data > payload && tar -cf "{host}$file" payload;;
         esac
@@ -229,6 +233,30 @@ def test_script_leaves_the_file_in_place_while_it_is_being_kept(node):
     assert list(node.tools.iterdir()) == []
 
 
+def test_stopping_it_during_the_export_stops_the_export_and_removes_the_partial_file(node):
+    """A shell runs a trap only after the foreground command ends: TERM during a long export used to wait for it."""
+    import signal
+    import time
+    script = rti_image._SCRIPT.replace("H=/host", f"H={node.host}").replace("/tmp/", f"{node.scratch}/")
+    p = subprocess.Popen(["sh", "-c", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                         env={**os.environ, "PATH": f"{node.bin}:{os.environ['PATH']}", "TOOLS": "/opt/tools",
+                              "REF": "axone-umf-rtitools:router-certs", "CTR": "k3s ctr -n k8s.io", "MIN_KB": "1",
+                              "EXPORT_S": "60", "KEEP_S": "30", "NODE_PATH": "/usr/bin", "FAKE_EXPORT_SLOW": "1",
+                              "FAKE_IMAGES": "axone-umf-rtitools:router-certs"})
+    part = node.tools / ".rti-tools.tar.part"
+    for _ in range(100):
+        if part.exists():
+            break
+        time.sleep(0.1)
+    assert part.exists()
+    started = time.monotonic()
+    p.send_signal(signal.SIGTERM)
+    p.wait(10)
+    assert time.monotonic() - started < 5            # not the 30 s the fake export would have taken
+    assert p.returncode == 143
+    assert list(node.tools.iterdir()) == []
+
+
 @pytest.mark.parametrize("env, code", [
     ({"FAKE_IMAGES": "something-else:latest"}, 20),
     ({"FAKE_LS_FAIL": "1"}, 21),
@@ -258,8 +286,14 @@ def test_only_a_finished_delivery_of_the_end_of_the_file_counts(status_code, com
     assert downloads._whole_file_sent(status_code, completion, rng) is whole
 
 
+@pytest.mark.parametrize("method", ["HEAD", "POST", ""])
+def test_only_a_get_counts_as_a_download(method):
+    from app import downloads
+    assert downloads._whole_file_sent("200", "OK", "", method) is False
+
+
 def _done(client, runner, uri, **h):
-    headers = {"X-Original-URI": uri, "X-Completion": "OK", "X-Status": "200", **h}
+    headers = {"X-Original-URI": uri, "X-Completion": "OK", "X-Status": "200", "X-Method": "GET", **h}
     return client.get("/api/downloads/done", headers=headers)
 
 
@@ -282,6 +316,7 @@ def test_an_unfinished_or_unticketed_download_removes_nothing(client, runner):
     pod.phase, pod.ready = "Running", True
     url = client.post("/api/downloads/rti-tools/ticket").json()["url"]
     assert _done(client, runner, url, **{"X-Completion": ""}).status_code == 204
+    assert _done(client, runner, url, **{"X-Method": "HEAD"}).status_code == 204     # curl -I, a link scanner
     assert _done(client, runner, "/downloads/rti-tools.tar?t=forged").status_code == 204
     assert _done(client, runner, "/downloads/rti-tools.tar").status_code == 204
     assert len(runner.pods) == 1 and runner.deleted == []
