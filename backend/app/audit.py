@@ -9,6 +9,7 @@ from app.models import AuditLogEntry
 TRACKED = frozenset({
     # setup before a run
     "connect", "connectivity_check", "discover", "device_add", "device_update",
+    "rti_image_prepare", "rti_image_remove",
     # logs brought in
     "acquire_logs", "upload",
     # building and removing snaps on the live CMS

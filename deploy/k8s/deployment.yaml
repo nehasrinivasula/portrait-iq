@@ -161,6 +161,18 @@ spec:
               value: "__RTI__"
             - name: RTI_IMAGE
               value: "__RTI_IMAGE__"
+            # Prepare GE's RTI tools image for download on demand (SCRUM-123): off
+            # unless RTI_EXPORT = true in deploy/lab.mk. When on, the Run page's
+            # download button starts a short-lived pod that reads the image out of
+            # the node's container runtime (a read-only mount of the node's
+            # filesystem, writable only at the tools folder) into the folder the
+            # web pod serves, and deletes it again after RTI_EXPORT_KEEP_MINUTES,
+            # on Remove, on sign-out, and on any failure. ~10 GB of node disk
+            # while it exists: needs the mentors' approval.
+            - name: RTI_EXPORT_ENABLED
+              value: "__RTI_EXPORT__"
+            - name: RTI_EXPORT_PATH
+              value: "__RTI_TOOLS_PATH__"
             # The QoS XML in that image. The collector reaches each UMF domain
             # over RTI Real-Time WAN via the router's WAN NodePort, so this is
             # the -WithWAN file (umfwan_server_* profiles); empty uses the

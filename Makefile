@@ -42,6 +42,7 @@ TSDB_VIEWER ?= false#  true to enable viewing an exported TSDB in Grafana (SCRUM
 FIREWALL_SSH_HOST_KEY ?=#  the node's SSH host key line ("ssh-ed25519 AAAA...") so the firewall tool can verify the node (SCRUM-126)
 PROMETHEUS_TSDB_URL ?=#  in-cluster Prometheus for the TSDB snapshot admin API (SCRUM-105); needs --web.enable-admin-api
 RTI ?= false
+RTI_EXPORT ?= false#  true to let the app prepare the RTI tools image for download on demand and remove it again (SCRUM-123); needs mentor approval
 RTI_IMAGE ?= docker-axone-all/axone-umf-rtitools:branch-latest
 # The web pod serves downloads from this node hostPath; `make rti-tools-image`
 # exports the RTI tools image here so FEs can pull it from /downloads (SCRUM-123).
@@ -287,6 +288,8 @@ ship:  ## Build and save the backend + web images, then copy and import them on 
 	@$(MAKE) --no-print-directory image-load
 	@echo "Images $$(cat $(BUILD_DIR)/image.ref) + $$(cat $(BUILD_DIR)/frontend-image.ref) are on the node. Run make deploy to use them."
 
+# MANUAL FALLBACK. With RTI_EXPORT = true the app does this itself, on demand, and removes the file again
+# (backend/app/rti_image.py); use this target only to leave the image on the node for good.
 # Export GE's RTI tools image (~10 GB) onto the node's downloads dir, so the web
 # pod serves it at /downloads/rti-tools.tar (behind a login ticket) for field
 # engineers (SCRUM-123). The image must already be in the node's container runtime
@@ -331,7 +334,7 @@ render:
 		    -e "s|__CMS_BASE_URL__|$(CMS_BASE_URL)|" -e "s|__CMS_GENERATE__|$(CMS_GENERATE)|" \
 		    -e "s|__PROMETHEUS_TSDB_URL__|$(PROMETHEUS_TSDB_URL)|" -e "s|__FIREWALL_SSH_HOST_KEY__|$(FIREWALL_SSH_HOST_KEY)|" \
 		    -e "s|__DIAGNOSTICS_NAMESPACES__|$(DIAGNOSTICS_NAMESPACES)|" \
-		    -e "s|__RTI__|$(RTI)|" -e "s|__RTI_IMAGE__|$(RTI_IMAGE)|" -e "s|__RTI_QOS_FILE__|$(RTI_QOS_FILE)|" -e "s|__RTI_PEER__|$(RTI_PEER)|" -e "s|__RTI_SECURITY_SECRET__|$(RTI_SECURITY_SECRET)|" -e "s|__RTI_SDDS_DIR__|$(RTI_SDDS_DIR)|" "$$f" > $(BUNDLE_DIR)/k8s/$$(basename $$f); \
+		    -e "s|__RTI_EXPORT__|$(RTI_EXPORT)|" -e "s|__RTI__|$(RTI)|" -e "s|__RTI_IMAGE__|$(RTI_IMAGE)|" -e "s|__RTI_QOS_FILE__|$(RTI_QOS_FILE)|" -e "s|__RTI_PEER__|$(RTI_PEER)|" -e "s|__RTI_SECURITY_SECRET__|$(RTI_SECURITY_SECRET)|" -e "s|__RTI_SDDS_DIR__|$(RTI_SDDS_DIR)|" "$$f" > $(BUNDLE_DIR)/k8s/$$(basename $$f); \
 	done
 	@# Access outside our namespace is only bundled when Kubernetes diagnostics is switched on.
 	@if [ "$(K8S_DIAGNOSTICS)" = true ]; then \

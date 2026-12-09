@@ -18,7 +18,7 @@ Prefixes, as mounted in `app/main.py` (every one except `/health` and login need
 | `/api/tasks` | Background task status (pulls, scans, exports) |
 | `/api/audit`, `/api/cleanup` | Audit log; the sign-out wipe choice |
 | `/api` (timeline) | `jobs/{id}/timeline`: capture and logs together |
-| `/api/downloads` | Short-lived download tickets |
+| `/api/downloads` | Short-lived download tickets, and preparing/removing the RTI tools image on demand (`rti_image.py`, off unless `RTI_EXPORT = true`; when it is removed: [docs/CONFIGURATION.md](../docs/CONFIGURATION.md#when-the-rti-tools-image-is-removed)) |
 | `/api/tsdb-viewer`, `/api/tsdb-view` | Open and proxy the Prometheus archive viewer |
 
 ## SCRUM-32 — Login: frontend handoff

@@ -77,6 +77,8 @@ const ACTION_LABELS: Record<string, [string, AuditStage]> = {
   upload: ["Upload file", "Setup"],
   cms_snap_generate_request: ["CMS snap requested", "Setup"],
   cms_snap_generated: ["CMS snap built", "Setup"],
+  rti_image_prepare: ["RTI tools image prepared", "Setup"],
+  rti_image_remove: ["RTI tools image removed", "Cleanup"],
   cms_snap_request_refused: ["CMS snap request refused", "Setup"],
   cms_snap_deleted: ["CMS snap deleted", "Cleanup"],
   cms_snap_delete_failed: ["CMS snap delete failed", "Cleanup"],
@@ -170,6 +172,8 @@ const DESCRIBE: Record<string, (d: Record<string, string>) => string> = {
   package_failed: (d) => `Export of ${run(d.job)} failed`
     + (listText(d.failed_steps) ? ` at ${words(listText(d.failed_steps))}` : ""),
   package_download: (d) => `Downloaded ${d.file}`,
+  rti_image_prepare: () => "Asked the system to prepare the RTI tools image for download",
+  rti_image_remove: () => "Asked the system to remove the prepared RTI tools image",
 };
 
 /** One plain sentence for an audit entry; the stored text when the action has no template or the text is empty. */

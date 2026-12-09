@@ -204,3 +204,41 @@ describe("RTI tools image link", () => {
     }
   });
 });
+
+describe("RTI tools image, prepared on demand", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const status = (state: string) => ({ enabled: true, state, message: "m", keep_minutes: 120 });
+  const answer = (body: unknown, code = 200) =>
+    new Response(JSON.stringify(body), { status: code, headers: { "content-type": "application/json" } });
+
+  it("asks the server for the status, then to prepare, then to remove", async () => {
+    const { getImageStatus, prepareImage, removeImage } = await import("./RtiExportGuide");
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${url}`);
+      return answer(status("preparing"));
+    }));
+    await getImageStatus(); await prepareImage(); await removeImage();
+    expect(calls).toEqual([
+      "GET /api/downloads/rti-tools/status",
+      "POST /api/downloads/rti-tools/prepare",
+      "DELETE /api/downloads/rti-tools",
+    ]);
+  });
+
+  it("keeps checking only while the server is preparing", async () => {
+    const { isPreparing } = await import("./RtiExportGuide");
+    const s = (state: string) => status(state) as never;
+    expect(isPreparing(s("preparing"))).toBe(true);
+    for (const done of ["ready", "failed", "none", "expired", "off"]) expect(isPreparing(s(done))).toBe(false);
+    expect(isPreparing(null)).toBe(false);
+  });
+
+  it("also keeps checking while the image is ready, so the page notices it went away after the download", async () => {
+    const { shouldPoll } = await import("./RtiExportGuide");
+    const s = (state: string) => status(state) as never;
+    expect(shouldPoll(s("ready"))).toBe(true);
+    expect(shouldPoll(s("preparing"))).toBe(true);
+    for (const idle of ["none", "failed", "expired", "off"]) expect(shouldPoll(s(idle))).toBe(false);
+  });
+});
