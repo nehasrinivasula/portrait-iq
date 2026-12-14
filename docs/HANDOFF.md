@@ -167,7 +167,7 @@ Run this on the lab once everything is merged and deployed, and record the resul
 - **Manual matching** (`knowledge/lookup.py`) always answers "unconfirmed" until real service manuals are
   ingested, so suggested actions are drafts.
 - **Usage analytics** (`analytics/service.py`) is not connected to any route.
-- **No Findings page or summary page** in the UI. Findings are in the export, and the summary report is an API.
+- **Findings are not shown on a page.** The Logs page Insights panel shows counts and repeated messages, not rule matches; findings (six pattern rules) are in the export, and the Export page shows only how many there are. The per-run summary report is an API, not a page.
 - **No filtered export.** An export is the whole run, imported set or machine, never the Logs page filter.
   An optional filter would need decisions on masking and the completeness summary.
 - **Standardized events still drop some raw fields** (raw log level, original timestamp offset,

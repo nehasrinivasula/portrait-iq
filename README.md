@@ -11,8 +11,7 @@ UW-Madison Capstone, Fall 2026, sponsored by GE HealthCare.
 
 ## Status
 
-Built and tested end to end; **ready for mentor review and a lab trial**. Hardware results are
-limited: see [what has been tried on real hardware](docs/HANDOFF.md#4-what-has-been-tried-on-real-hardware).
+Built and tested end to end; see [what has been tried on real hardware](docs/HANDOFF.md#4-what-has-been-tried-on-real-hardware).
 Start with the [hand-off guide](docs/HANDOFF.md).
 
 | Area | State |
@@ -24,7 +23,7 @@ Start with the [hand-off guide](docs/HANDOFF.md).
 | Log acquisition | Local files, folders, ZIPs and uploads; Box (tested against a mock only); the Axone log export API (tested on the lab); CMS log snaps (tested on the lab) |
 | Common log format | Portrait CSV and Kubernetes pod logs convert to one event shape; every row is stored or counted as rejected. What it drops is in [common_log_format.md](backend/docs/common_log_format.md#what-standardizing-drops) |
 | Log view | One time-ordered stream across sources and devices, filters, completeness report, insights, metrics and a PHI/PII scan |
-| Analysis | Five findings from the sample logs. Manual matching always returns "unconfirmed" until real manuals are ingested |
+| Analysis | The Logs page Insights panel shows counts, spans and the most repeated messages. Separately, six pattern rules (written from the sample logs) turn known problems into findings with evidence and draft actions; findings are in the export. Manual matching always returns "unconfirmed" until real manuals are ingested |
 | Export | One zip: events, original log files, audit trail, privacy report, tool output, system files and findings, masked by default. [Layout](docs/HANDOFF.md#what-is-in-an-export-zip) |
 | Deployment | Image build and lab deploy to the MiniEdge via `make`; every feature that reaches beyond our namespace is an opt-in switch ([list](docs/CONFIGURATION.md#switches-that-need-approval)) |
 | Frontend | React app: Home, Run, results pages, Logs, Export, Audit log, Grafana viewer |
