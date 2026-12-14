@@ -179,6 +179,7 @@ Run this on the lab once everything is merged and deployed, and record the resul
   a cut can be missed.
 - **The scanner is pattern-based.** A name in free text can be missed. Events scanned by an older scanner
   version show as "needs scanning" until a rescan.
+- **The on-demand RTI tools image** (`RTI_EXPORT = true`, `backend/app/rti_image.py`) is tested only against fakes and the production nginx image. The pod itself (a root pod reading the node's container runtime, a real ~10 GB export) has never run on a node, so do the first run with the mentors present ([first run on a node](CONFIGURATION.md#first-run-on-a-node)). `make rti-tools-image` is the manual fallback.
 - **The Box source** is tested only against a mock. The TSDB viewer's Windows loader script
   (`tools/tsdb-viewer/load-tsdb.ps1`) is not written; use WSL or Docker Compose.
 
