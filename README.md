@@ -20,6 +20,7 @@ Start with the [hand-off guide](docs/HANDOFF.md).
 | Login and session handling | Local demo login (not GE SSO), signed tokens, 5-minute idle lock, an [auditable session timeline](backend/README.md#audit-timeline-scrum-36), and a wipe of everything stored at sign-out |
 | Home | Reachability check, device finder, recent runs, log sources and exports |
 | Diagnostics | Netshoot, tshark (import and live), UMF RTI, Kubernetes diagnostics, core dumps, Grafana health, Prometheus export with a viewer, firewall settings. Each runs as a short-lived pod or a bounded read, with limits and progress |
+| RTI tools image | The Run page can download GE's ~10 GB RTI tools image. With `RTI_EXPORT = true` the app prepares it from the node on demand, serves it behind a login ticket, and deletes it after the download, after 2 hours, on Remove, on sign-out or on failure. Off by default; **not yet run on a real node** (a supervised first run is needed). [Details](docs/CONFIGURATION.md#when-the-rti-tools-image-is-removed) |
 | Log acquisition | Local files, folders, ZIPs and uploads; Box (tested against a mock only); the Axone log export API (tested on the lab); CMS log snaps (tested on the lab) |
 | Common log format | Portrait CSV and Kubernetes pod logs convert to one event shape; every row is stored or counted as rejected. What it drops is in [common_log_format.md](backend/docs/common_log_format.md#what-standardizing-drops) |
 | Log view | One time-ordered stream across sources and devices, filters, completeness report, insights, metrics and a PHI/PII scan |
